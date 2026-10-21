@@ -184,6 +184,12 @@ mandates/retry.py plans retries only for BANK_TECHNICAL / INSUFFICIENT_FUNDS, 06
 Agents & evals (ADR-0030): the durable workflow per subject is the supervisor; specialists act only via scoped
 gateway tools with an AgentSpec each; `python -m nirantar.evals.agents` scores evals/agents/*.yaml against
 thresholds.yaml (critical gates = 1.0) and tests/evals gates CI.
+Kill switch (NIR-GOV-KILL-SWITCH-001): settings namespace `automation` {paused, reason} (migration 0034); the gateway
+denies every write/money tool while paused (exempt: comms.send_predebit_notice, comms.operator_reply); /v1/automation
+pause|resume needs agents:operate; console banner + Settings control.
+Web: /welcome landing (signed-out "/" goes there), Ctrl/Cmd-K palette (components/command-menu.tsx), /settings hub,
+MFA/password via /auth/login?action=mfa|password (Keycloak kc_action). Browser e2e: apps/web/e2e (Playwright + axe)
+against the demo container; load: scripts/load/api.js (k6) — both in CI job `e2e`.
 Demo (deploy/space, Dockerfile): whole stack in one container on :7860, NIRANTAR_DEMO=1 (mock only, refuses real
 credentials); CI .github/workflows/ci.yml; deploy-huggingface.yml → private Space Naveen-2007/nirantar.
 Live voice (ADR-0026): comms.place_call (Exotel connect-to-flow, voice_call policy incl. registered header), signed

@@ -81,6 +81,10 @@ def merchant(app_engine: Engine, owner_engine: Engine) -> Iterator[dict[str, Any
     for psub in subs.values():
         _deliver(app_engine, mock, tenant, "payment.failed",
                  mock.charge(psub, succeed=False, error_code="BAD_REQUEST_ERROR"))
+    # the provider has run out of its own retries for these (subscription.halted): recovery is now Nirantar's job —
+    # while it is still retrying, a batch link would risk a double charge and is refused (ADR-0031)
+    with tenant_tx(tenant, app_engine) as c:
+        c.execute(text("UPDATE billing.subscriptions SET status='halted'"))
     pid = create_principal(app_engine, tenant, "ops-owner", "user", ["owner"])
     key = issue_api_key(app_engine, tenant, pid).plaintext
     yield {"tenant": tenant, "mock": mock, "sink": sink, "subs": subs, "key": key,

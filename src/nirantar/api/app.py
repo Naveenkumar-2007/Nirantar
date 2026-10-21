@@ -260,6 +260,9 @@ def create_app(svc: Services | None = None) -> FastAPI:
     from nirantar.api import checkout_routes
 
     checkout_routes.mount(app)
+    from nirantar.api import automation_routes
+
+    automation_routes.mount(app)
 
     @app.get("/ready")
     def ready(s: Services = Depends(services)) -> JSONResponse:

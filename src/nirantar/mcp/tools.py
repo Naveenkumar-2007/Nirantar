@@ -108,6 +108,7 @@ class PolicyCheckIn(BaseModel):
     action_kind: str
     purpose: str = "service"
     message_text: str | None = None
+    debit_id: str | None = None          # when set: is the payment provider still retrying this debit itself?
 
 
 class DebitRef(BaseModel):
@@ -172,12 +173,21 @@ def h_get_profile(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
 
 def h_policy_check(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
     assert isinstance(a, PolicyCheckIn)
+    from nirantar.payments.provider_retry import retry_window_end
+
     with tenant_tx(ctx.tenant_id, ctx.services["engine"]) as c:
         d = evaluate(contact_request(c, ctx, a.customer_id, a.action_kind, a.purpose, a.message_text),
                      ctx.services.get("policy_config", settings.policy_config)(c, ctx.tenant_id))
-    return {"outcome": d.outcome.value, "policy_ids": [h.policy_id for h in d.hits], "policy_version": d.policy_version,
-            "messages": [h.message for h in d.hits],
-            "retry_after": d.retry_after.isoformat() if d.retry_after else None}
+        racing = retry_window_end(c, ctx.tenant_id, a.debit_id) if a.debit_id else None
+    outcome, retry_after = d.outcome.value, d.retry_after
+    policy_ids, messages = [h.policy_id for h in d.hits], [h.message for h in d.hits]
+    if racing is not None and ctx.now < racing:
+        # the provider is still retrying this charge itself: contacting now could make the customer pay twice
+        outcome, retry_after = "DENY", max(racing, retry_after) if retry_after else racing
+        policy_ids.append("NIR-GOV-PROVIDER-RETRY-001")
+        messages.append(f"the payment provider retries this charge until {racing:%d %b %H:%M} UTC")
+    return {"outcome": outcome, "policy_ids": policy_ids, "policy_version": d.policy_version, "messages": messages,
+            "retry_after": retry_after.isoformat() if retry_after else None}
 
 
 def h_create_link(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
@@ -187,6 +197,10 @@ def h_create_link(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
         d = _debit(c, ctx.tenant_id, a.debit_id)
     if d.status == "succeeded":
         raise ValueError("debit already paid; refusing to create a payment link")
+    from nirantar.payments.provider_retry import assert_not_racing_provider
+
+    with tenant_tx(ctx.tenant_id, ctx.services["engine"]) as c:
+        assert_not_racing_provider(c, ctx.tenant_id, a.debit_id, ctx.now)      # never a double charge (ADR-0031)
     link = provider.create_payment_link(LinkRequest(
         amount=Money(d.amount_minor, d.currency), reference_id=f"{d.debit_id}.{a.attempt}",
         description=f"Payment for {d.scheduled_for:%d %b %Y}", customer_name=None, customer_phone=None,
@@ -370,6 +384,9 @@ def h_payment_request(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
         d = _debit(c, ctx.tenant_id, a.debit_id)
         if d.status in ("succeeded", "cancelled"):
             raise ValueError(f"debit is {d.status}; refusing to request payment")
+        from nirantar.payments.provider_retry import assert_not_racing_provider
+
+        assert_not_racing_provider(c, ctx.tenant_id, a.debit_id, ctx.now)       # never a double charge (ADR-0031)
         cust = _customer(c, ctx.tenant_id, d.customer_id)
         plan: str = c.execute(text(
             "SELECT coalesce(p.name, 'subscription') FROM billing.debits x JOIN billing.subscriptions s ON "

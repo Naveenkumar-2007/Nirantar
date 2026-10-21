@@ -127,25 +127,26 @@ def test_tenant_contact_window_is_enforced_by_the_gateway(app_engine: Engine, te
 def test_template_maker_checker_and_the_tools_use_the_approved_version(app_engine: Engine,
                                                                        tenant: dict[str, Any]) -> None:
     t, sink = tenant["tenant"], MockCommsSink()
-    body = "Namaskaram! {amount} will be auto-debited on {date} for your {plan}. Reply STOP to manage it."
+    # the business words its own Telugu notice; it must replace the platform's Telugu default once approved
+    body = "నమస్కారం! మీ {plan} కోసం {date} న {amount} ఆటోమేటిక్‌గా డెబిట్ అవుతుంది. నిర్వహించడానికి STOP అని పంపండి."
     with tenant_tx(t, app_engine) as c:
-        p = templates.propose(c, t, "sms.predebit_notice", "en", body, actor="user:maker", now=NOW)
+        p = templates.propose(c, t, "sms.predebit_notice", "te", body, actor="user:maker", now=NOW)
         assert p["status"] == "pending"
         # pending proposals are not used
         assert templates.resolve(c, t, "sms.predebit_notice", "te").source == "platform_default"
         with pytest.raises(templates.TemplateReviewError, match="maker-checker"):
-            templates.decide(c, t, "sms.predebit_notice", "en", p["version"], approver="user:maker", approve=True,
+            templates.decide(c, t, "sms.predebit_notice", "te", p["version"], approver="user:maker", approve=True,
                              now=NOW)
     with tenant_tx(t, app_engine) as c:
-        templates.decide(c, t, "sms.predebit_notice", "en", p["version"], approver="user:checker", approve=True,
+        templates.decide(c, t, "sms.predebit_notice", "te", p["version"], approver="user:checker", approve=True,
                          now=NOW)
-        live = templates.resolve(c, t, "sms.predebit_notice", "te")      # no Telugu version → tenant English
-        assert (live.source, live.version, live.language) == ("tenant", 1, "en")
+        live = templates.resolve(c, t, "sms.predebit_notice", "te")      # the approved tenant version wins
+        assert (live.source, live.version, live.language) == ("tenant", 1, "te")
     r = _gw(app_engine, tenant, sink).call(tenant_id=t, agent_id="debit_strategist",
                                            tool_name="comms.send_predebit_notice",
                                            args={"debit_id": tenant["debit"]}, case_id="c1")
-    assert r.status == "executed" and r.output["template_ref"] == "sms.predebit_notice@en:v1"
-    assert sink.messages[-1].text.startswith("Namaskaram! ₹999.00 will be auto-debited on 08 Oct 2026")
+    assert r.status == "executed" and r.output["template_ref"] == "sms.predebit_notice@te:v1"
+    assert sink.messages[-1].text.startswith("నమస్కారం!") and "₹999.00" in sink.messages[-1].text
 
 
 def test_template_versions_are_immutable_and_one_live_per_language(app_engine: Engine,

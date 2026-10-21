@@ -99,6 +99,10 @@ def world(app_engine: Engine, owner_engine: Engine) -> Iterator[dict[str, Any]]:
                       {"z": _midday_zone(), "c": cust})
             psub = a["mock"].add_subscription(cust, Money.of("499"))
             sub = create_subscription(c, a["id"], cust, "mock", psub, Money.of("499"))
+            # Nirantar collects these (mandate): after an outage it is Nirantar, not the provider, that retries —
+            # a provider-run subscription would retry by itself and must not be raced (ADR-0031)
+            c.execute(text("UPDATE billing.subscriptions SET collection_method='mandate' WHERE subscription_id=:s"),
+                      {"s": sub})
             schedule_debit(c, a["id"], sub, now.date(), now - timedelta(days=2))
             a["customers"].append(cust)
             a["subs"][cust] = psub

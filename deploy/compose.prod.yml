@@ -35,11 +35,12 @@ x-python: &python
 
 services:
   caddy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11.7-alpine
     restart: unless-stopped
     ports: ["80:80", "443:443"]
     environment:
       NIRANTAR_DOMAIN: ${NIRANTAR_DOMAIN}
+      NIRANTAR_API_DOMAIN: ${NIRANTAR_API_DOMAIN:?set NIRANTAR_API_DOMAIN (e.g. api.example.in)}
       ACME_EMAIL: ${ACME_EMAIL}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -54,6 +55,7 @@ services:
     environment:
       NIRANTAR_API_URL: http://api:8000
       NIRANTAR_APP_URL: https://${NIRANTAR_DOMAIN}
+      NIRANTAR_WEBHOOK_BASE_URL: https://${NIRANTAR_API_DOMAIN}
       NIRANTAR_OIDC_ISSUER: https://auth.${NIRANTAR_DOMAIN}/realms/nirantar
       NIRANTAR_OIDC_CLIENT_ID: nirantar-dashboard
       NIRANTAR_OIDC_CLIENT_SECRET: ${NIRANTAR_DASHBOARD_CLIENT_SECRET}

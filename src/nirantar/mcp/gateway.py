@@ -30,9 +30,12 @@ from nirantar.core.clock import Clock, SystemClock
 from nirantar.core.ids import new_id
 from nirantar.db.session import tenant_tx
 from nirantar.db.stores import SqlAuditStore
-from nirantar.policy.engine import ActionRequest, Decision, Outcome, TenantPolicyConfig, evaluate
+from nirantar.policy.engine import ActionRequest, Decision, Outcome, PolicyHit, TenantPolicyConfig, evaluate
 from nirantar.settings.service import policy_config as settings_policy_config
 
+KILL_SWITCH = "NIR-GOV-KILL-SWITCH-001"
+# keep running while paused: legally required notices, and a person replying from the inbox
+PAUSE_EXEMPT_TOOLS = frozenset({"comms.send_predebit_notice", "comms.operator_reply"})
 EXECUTING_LEASE = timedelta(minutes=10)   # an 'executing' action older than this belongs to a crashed worker
 
 
@@ -107,6 +110,9 @@ class ToolGateway:
         ctx = ToolContext(tenant_id, agent_id, None, self.clock.now(), self.services)
         decision: Decision | None = None
         with tenant_tx(tenant_id, self.engine) as c:
+            pause = _paused_reason(c, tenant_id, agent_id, tool)
+            if pause is not None:
+                return {"outcome": Outcome.DENY.value, "messages": [pause], "policy_ids": [KILL_SWITCH]}
             if tool.policy is not None:
                 request = tool.policy(c, ctx, parsed)
                 if request is not None:
@@ -161,12 +167,15 @@ class ToolGateway:
                 return ToolResult("in_progress", existing.action_id, approval_id=existing.approval_id)
             action_id = existing.action_id if existing else new_id("act")
             decision: Decision | None = None
-            if tool.policy is not None:
+            pause = _paused_reason(c, tenant_id, agent_id, tool)
+            if pause is not None:                       # the kill switch beats every other decision
+                decision = Decision(Outcome.DENY, (PolicyHit(KILL_SWITCH, Outcome.DENY, pause),), "kill-switch")
+            elif tool.policy is not None:
                 request = tool.policy(c, ctx, parsed)
                 if request is not None:
                     decision = evaluate(ActionRequest(**{**request.__dict__, "environment": self.environment}),
                                         self.policy_config(c, tenant_id))
-            if tool.approval == "always":
+            if tool.approval == "always" and pause is None:
                 decision = Decision(Outcome.REQUIRE_APPROVAL, decision.hits if decision else (),
                                     decision.policy_version if decision else "n/a")
             status = "proposed"
@@ -249,3 +258,15 @@ class ToolGateway:
                data: dict[str, Any]) -> None:
         # Audit time = the gateway clock (workflow/business time), so replays and backfills stay truthful.
         AuditChain(SqlAuditStore(conn), clock).append(tenant_id, f"agent:{agent_id}", action, data)
+
+
+def _paused_reason(conn: Connection, tenant_id: str, agent_id: str, tool: Tool) -> str | None:
+    """Why this action is blocked by the business's kill switch, or None. Reads never are."""
+    if tool.scope == "read" or tool.name in PAUSE_EXEMPT_TOOLS:
+        return None
+    from nirantar.settings import service as settings_service
+
+    value = settings_service.get(conn, tenant_id, "automation").value
+    if not value.get("paused"):
+        return None
+    return f"automation is paused for this business ({value.get('reason') or 'no reason given'})"

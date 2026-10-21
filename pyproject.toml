@@ -59,6 +59,7 @@ dev = [
   "import-linter>=2.1",
   "pandas-stubs>=3.0.5.260914",
   "types-pyyaml>=6.0.12.20260906",
+  "pytest-timeout>=2.3",
 ]
 
 [build-system]
@@ -72,6 +73,7 @@ packages = ["src/nirantar"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q --strict-markers"
+timeout = 900                      # a hung test fails with its name instead of stalling the suite
 markers = [
   "integration: needs docker compose services",
   "sandbox: needs real provider sandbox credentials",

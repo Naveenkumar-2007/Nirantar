@@ -246,3 +246,22 @@ def test_diagnosis() -> None:
     assert d(1, "payment_cancelled", "payment_page") == "customer_cancelled"
     assert d(1, "something_new", "payment_page") == "payment_failed"
     assert d(3, "bank_technical_error", "payment_page") == "repeated_failures"
+
+
+def test_a_high_value_checkout_goes_to_a_person(app_engine: Engine, store: dict[str, Any]) -> None:
+    """After the reminder and the follow-up, a ₹10,000+ cart is handed to the business's team as a case."""
+    from nirantar.workflows.checkout import CheckoutStep
+    from nirantar.workflows.checkout_activities import ESCALATE_MIN_MINOR
+
+    m, t = store, store["tenant"]
+    now = datetime.now(UTC)
+    with tenant_tx(t, app_engine) as c:
+        s = checkouts.record_event(c, t, checkouts.CheckoutEvent(
+            "hv-1", "initiated", "ORD-HV-1", now, amount=Money(ESCALATE_MIN_MINOR + 100_00),
+            customer=checkouts.CheckoutCustomer("C-HV", "Vikram", "+919000007070",
+                                                consents={"whatsapp": True, "promotional": True})), now)["session_id"]
+    acts = CheckoutActivities(CheckoutDeps(app_engine, m["mock"], m["sink"]))
+    assert acts.checkout_step(CheckoutStep(t, s, now.isoformat(), "escalate"))["status"] == "escalated"
+    with tenant_tx(t, app_engine) as c:
+        case = c.execute(text("SELECT kind, status, summary FROM ops.cases WHERE subject_id=:s"), {"s": s}).one()
+    assert (case.kind, case.status) == ("checkout", "escalated") and case.summary["checkout"] == "ORD-HV-1"

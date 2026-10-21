@@ -12,7 +12,7 @@ Rules:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Engine, text
@@ -70,6 +70,24 @@ def find_debit(conn: Connection, tenant_id: str, p: ProviderPayment) -> tuple[st
                 "ORDER BY d.scheduled_for DESC LIMIT 1"
             ),
             {"t": tenant_id, "p": p.provider, "s": p.subscription_ref},
+        ).one_or_none()
+        if row:
+            return row.debit_id, row.customer_id, row.amount_minor
+        # the provider's own retry of a cycle the customer has ALREADY paid (e.g. by link): match it to that debit so
+        # the double payment is caught as an overpayment instead of floating unattached (ADR-0031)
+        from nirantar.payments.provider_retry import PROVIDER_RETRY_DAYS
+
+        paid_at = p.created_at or datetime.now(UTC)
+        row = conn.execute(
+            text(
+                "SELECT d.debit_id, d.customer_id, d.amount_minor FROM billing.debits d "
+                "JOIN billing.subscriptions s ON s.tenant_id=d.tenant_id AND s.subscription_id=d.subscription_id "
+                "WHERE d.tenant_id=:t AND s.provider=:p AND s.provider_subscription_id=:s AND d.status='succeeded' "
+                "AND d.provider_payment_id IS DISTINCT FROM :pp AND d.scheduled_for >= CAST(:since AS date) "
+                "ORDER BY d.scheduled_for DESC LIMIT 1"
+            ),
+            {"t": tenant_id, "p": p.provider, "s": p.subscription_ref, "pp": p.provider_payment_id,
+             "since": (paid_at - timedelta(days=PROVIDER_RETRY_DAYS + 1)).date()},
         ).one_or_none()
         if row:
             return row.debit_id, row.customer_id, row.amount_minor
@@ -141,6 +159,11 @@ def find_invoices(conn: Connection, tenant_id: str, p: ProviderPayment) -> list[
     return [row.invoice_id] if row.invoice_id else list(row.invoice_ids or [])
 
 
+SUBSCRIPTION_EVENT_STATUS = {"subscription.halted": "halted", "subscription.activated": "active",
+                             "subscription.resumed": "active", "subscription.paused": "paused",
+                             "subscription.cancelled": "cancelled", "subscription.completed": "completed"}
+
+
 def apply_payment(conn: Connection, tenant_id: str, provider: PaymentProvider, p: ProviderPayment,
                   now: datetime, raw_event_id: str | None, clock: Clock | None) -> ProcessOutcome:
     invoice_ids = find_invoices(conn, tenant_id, p)
@@ -201,6 +224,19 @@ def apply_payment(conn: Connection, tenant_id: str, provider: PaymentProvider, p
             conn.execute(text("UPDATE billing.offers SET status='redeemed', redeemed_payment_id=:pp WHERE "
                               "tenant_id=:t AND offer_id=:o AND status IN ('created','sent')"),
                          {"pp": p.provider_payment_id, "t": tenant_id, "o": offer[0]})
+        prior: str | None = conn.execute(text(
+            "SELECT provider_payment_id FROM billing.debits WHERE tenant_id=:t AND debit_id=:d AND "
+            "status='succeeded'"), {"t": tenant_id, "d": debit_id}).scalar_one_or_none() if debit_id else None
+        if verification.verified and debit_id and prior and prior != p.provider_payment_id:
+            # paid twice (e.g. a link AND the provider's own retry): never kept silently (ADR-0031)
+            from nirantar.payments.provider_retry import book_overpayment
+
+            case_id = book_overpayment(conn, tenant_id, debit_id, prior, p, now)
+            outbox.add(make_event(event_type="payment.overpaid", version=1, tenant_id=tenant_id, subject_id=subject,
+                                  payload={**payload, "case_id": case_id, "first_payment_id": prior},
+                                  source="payments/processing", occurred_at=now, causation_id=raw_event_id,
+                                  clock=clock))
+            return ProcessOutcome("processed", "payment.overpaid", debit_id, case_id)
         if verification.verified and debit_id:
             entry_id = settle_verified(conn, tenant_id, debit_id, verification, p, now)
             conn.execute(
@@ -264,10 +300,17 @@ def process_raw_event(engine: Engine, provider: PaymentProvider, tenant_id: str,
                 fresh = provider.fetch_payment(str(payment_entity["id"]))  # provider truth, not the body
                 outcome = apply_payment(c, tenant_id, provider, fresh, now, raw_event_id, clock)
             else:
+                extra: dict[str, Any] = {}
+                status = SUBSCRIPTION_EVENT_STATUS.get(normalized.event_type)
+                if status and normalized.subject_ref:   # the provider's own retries / lifecycle (ADR-0031)
+                    from nirantar.payments.provider_retry import apply_subscription_status
+
+                    extra = apply_subscription_status(c, tenant_id, provider.name, normalized.subject_ref, status,
+                                                      now) or {}
                 Outbox(c).add(make_event(event_type=normalized.event_type, version=1, tenant_id=tenant_id,
                                          subject_id=normalized.subject_ref,
                                          payload={"provider": provider.name, "raw_event_id": raw_event_id,
-                                                  "provider_event_type": normalized.provider_event_type},
+                                                  "provider_event_type": normalized.provider_event_type, **extra},
                                          source="payments/processing", occurred_at=now,
                                          causation_id=raw_event_id, clock=clock))
                 outcome = ProcessOutcome("processed", normalized.event_type)

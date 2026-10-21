@@ -13,6 +13,14 @@ policies:
     source: "BB-§32 approvals"
     rule: "Legal notices, credit draws, payout reschedules, dispute acceptance, and refunds/representments above tenant thresholds require a signed human approval."
     test_case: "Given a ₹8,000 refund with ₹5,000 threshold, then REQUIRE_APPROVAL."
+  - policy_id: NIR-GOV-KILL-SWITCH-001
+    source: "Operational safety: a person with agents:operate can stop all automated outreach and charging at once"
+    rule: "While a business's automation is paused, no agent or batch may contact customers or move money; mandatory notices, human operator replies, verification and reconciliation continue."
+    test_case: "Given automation paused, when an agent requests a WhatsApp nudge or a mandate charge, then DENY citing the pause reason; a pre-debit notice is still allowed."
+  - policy_id: NIR-GOV-PROVIDER-RETRY-001
+    source: "ADR-0031; Razorpay Subscriptions retry a failed charge on the charge day and the next three days, then halt"
+    rule: "While the payment provider is still retrying a provider-run subscription's charge, Nirantar sends no payment link or recovery contact for it (it could make the customer pay twice); recovery starts when the provider halts or its retry window ends."
+    test_case: "Given a provider-run debit that failed today and an active subscription, when a WhatsApp recovery is checked, then DENY with retry_after at the end of the provider's retry window; after subscription.halted, ALLOW."
   - policy_id: NIR-GOV-CONSENT-001
     source: "BB-§26, DPDP-aligned consent handling (engineering control, not a legal determination)"
     rule: "No optional contact on a channel without a recorded consent for that channel; opt-outs always honoured."

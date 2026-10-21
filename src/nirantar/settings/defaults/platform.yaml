@@ -49,6 +49,10 @@ namespaces:
 
   policy: {}                        # tenant tightenings of TenantPolicyConfig (windows, fatigue, approvals)
 
+  automation:                       # the kill switch: paused → no agent contact or money movement (agents:operate)
+    paused: false
+    reason: ""
+
   retention:
     # Discount rate for lifetime value (CLV). A business setting (cost of capital), not a fact; 12%/yr default.
     annual_discount_rate: 0.12

@@ -147,9 +147,16 @@ class Operations(_Strict):
     mandate_health: MandateHealth = Field(default_factory=MandateHealth)
 
 
+class Automation(_Strict):
+    """The kill switch (NIR-GOV-KILL-SWITCH-001): when paused, agents and batches cannot contact customers or move
+    money. Recording, verification and reconciliation keep running; legally required notices still go out."""
+    paused: bool
+    reason: str = Field("", max_length=300)
+
+
 NAMESPACES: dict[str, type[_Strict]] = {"channels": Channels, "strategy": Strategy, "effects": Effects,
                                         "experiments": Experiments, "policy": Policy, "retention": Retention,
-                                        "operations": Operations}
+                                        "operations": Operations, "automation": Automation}
 
 
 @cache

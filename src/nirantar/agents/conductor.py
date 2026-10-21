@@ -87,7 +87,8 @@ def build(deps: ConductorDeps) -> Any:
         if state["triage"]["customer_contact_recommended"]:
             for arm, kind in (("whatsapp", "send_whatsapp"), ("voice", "voice_call")):
                 r = call(state, "conductor", "policy.check_action",
-                         {"customer_id": state["debit"].customer_id, "action_kind": kind, "purpose": "recovery"})
+                         {"customer_id": state["debit"].customer_id, "action_kind": kind, "purpose": "recovery",
+                          "debit_id": state["debit"].debit_id})
                 if r.output.get("outcome") == "ALLOW":
                     allowed.append(arm)
                 else:

@@ -1,57 +1,88 @@
 # Nirantar
 
-**An AI-native operating system for recurring revenue in India.** Nirantar keeps subscription and EMI payments
-flowing, wins back customers who leave, defends chargebacks, and *proves* what worked. Every action goes through
-compliance policy, human approval where money is involved, and a tamper-evident audit trail.
+**Revenue recovery you can prove.** Nirantar (निरंतर, "continuous") finds the revenue a business is losing —
+failed subscription and UPI AutoPay payments, abandoned checkouts, overdue invoices, broken payment promises —
+diagnoses why, and recovers it with one well-timed, compliant WhatsApp message or voice call in the customer's
+language. Only money the payment provider confirms is counted, and a randomised holdout shows what Nirantar added.
 
-> Status: in active development (Phase 2, P8). Not deployed. See [`CLAUDE.md`](CLAUDE.md) → *Status* and
-> [`docs/plan/phase-2-platform-plan.md`](docs/plan/phase-2-platform-plan.md).
+[![ci](https://github.com/Naveenkumar-2007/Nirantar/actions/workflows/ci.yml/badge.svg)](https://github.com/Naveenkumar-2007/Nirantar/actions/workflows/ci.yml)
 
 ## What it does
 
-| | |
+| Recovery line | How |
 |---|---|
-| **Payments** | Razorpay (subscriptions, payment links, disputes, tokens/mandates), Cashfree adapter; every webhook re-verified with the provider; double-entry ledger |
-| **Data & ML** | Iceberg lakehouse (bronze → silver → gold) with contracts; per-merchant models (debit failure, churn, churn type, lifetime value) trained, gated against baselines, rolled out shadow → canary → champion |
-| **Agents** | Debit strategist, conversation, mandate doctor, dispute defender, win-back — all acting only through one MCP-style tool gateway (scope → schema → policy → approval → execute → audit) |
-| **Workflows** | Temporal: debit cycle, disputes, win-back, mandate repair, onboarding, reconciliation; event bridge from Kafka; replay-tested versioning |
-| **Channels** | WhatsApp Cloud API (24 h window + approved templates, signed webhooks), Sarvam speech for voice notes in Indian languages |
-| **Protocols** | MCP server (official SDK, OAuth 2.1 + PKCE) and A2A v1.0 (official `a2a-sdk`) for external agents |
-| **Identity** | Keycloak OIDC sign-in; roles per business from Nirantar's own memberships; Postgres row-level security per tenant |
+| **Failed recurring payments** | Due-date collection by payment link or mandate; failure triage; reason-aware mandate retries (≥24 h pre-debit notice, ≤3 attempts, 06:00–09:00 IST); recovery rounds within policy |
+| **Payment health** | Bank/UPI outage detection (BOCPD); customers are not blamed for bank downtime; retries after recovery |
+| **Checkout drop-off** | Store events → 30-minute quiet period → cause diagnosis → one cause-worded reminder (+ ≤1 follow-up) with a link for exactly the cart |
+| **B2B receivables** | Reminder ladder, one statement per customer per day with a pay-all link (oldest invoice first), disputes, write-offs, ageing |
+| **Promises to pay** | "I'll pay Friday" is understood, honoured, reminded on the day, and resolved by the provider's record |
+| **Recovery Command Centre** | Operator batches with a holdout, live progress, stop button |
+| **Channels** | WhatsApp Cloud API (approved templates, EN/HI/TE), Exotel + Sarvam voice calls |
+| **Proof** | Provider-verified settlement into a double-entry ledger; uplift vs holdout with 95% CIs; hash-chained audit trail |
 
-## Run it locally
+## Architecture
 
-Requirements: Docker, Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 20+.
+```mermaid
+flowchart LR
+  RZ[Razorpay webhooks] --> ING[Ingress: verify signature, store once]
+  WA[WhatsApp replies] --> ING
+  STORE[Store checkout events] --> API[FastAPI /v1]
+  ING --> DB[(Postgres + outbox)]
+  API --> DB
+  DB --> RP[(Redpanda)] --> BR[Event bridge]
+  BR --> WF[Temporal workflows: one per debit / invoice / checkout]
+  WF --> AG[Specialist agents]
+  AG --> GW[Tool gateway: scope, schema, dedupe, policy, approval, audit]
+  GW --> PROV[Razorpay]
+  GW --> COMMS[WhatsApp / Exotel]
+  PROV --> VER[Verifier → ledger]
+  WEB[Next.js console] --> API
+```
+
+Details: [`docs/architecture/`](docs/architecture/README.md) · decisions: [`docs/adr/`](docs/adr) (0001–0030).
+
+## Try it
+
+- **Live demo (a synthetic business; nothing is ever sent):** the Hugging Face Space `Naveen-2007/nirantar`, deployed
+  by CI — see [`docs/deployment/huggingface.md`](docs/deployment/huggingface.md).
+- **Locally, all in one container:** `docker build -t nirantar-demo . && docker run -p 7860:7860 nirantar-demo`,
+  then open http://localhost:7860.
+
+## Develop
+
+Requirements: Docker, Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 22.
 
 ```bash
-cp .env.example .env                      # fill in the secrets you have; generate random ones for the rest
-docker compose up -d                      # Postgres, Redis, Redpanda, Temporal, object store, Keycloak
-uv sync --all-extras
-uv run alembic upgrade head
+cp .env.example .env                       # local secrets stay in this git-ignored file
+docker compose up -d                       # Postgres, Redis, Redpanda, Temporal, object store, Keycloak
+uv sync --all-extras && uv run alembic upgrade head
 uv run uvicorn nirantar.api.serve:app --port 18080          # API
-uv run python -m nirantar.services                          # worker + outbox relay + event bridge (/health :18090)
-cd apps/web && cp .env.example .env.local && npm install && npm run dev -- --port 3010
+uv run python -m nirantar.services                          # workers, outbox relay, event bridge
+cd apps/web && cp .env.example .env.local && npm ci && npm run dev -- --port 3010
 ```
 
-Open http://localhost:3010, create an account, and set up your business.
-
-## Quality gates
+## Quality gates (all run in CI on every push)
 
 ```bash
-uv run ruff check . && uv run mypy src && uv run lint-imports
-uv run pytest                              # unit, integration, e2e (needs docker compose), replay
-cd apps/web && npx tsc --noEmit && npx eslint src
+uv run ruff check src tests && uv run mypy src && uv run lint-imports
+uv run pytest                               # unit, integration, e2e on real services, replay, security, evals
+uv run python -m nirantar.evals.agents      # agent eval gates (critical gates = 1.0)
+cd apps/web && npx tsc --noEmit && npm run lint && npm run build
+npx playwright test                         # browser e2e + accessibility against a running demo
 ```
 
-## Documentation
+CI also runs secret scanning (gitleaks, full history), SAST (bandit), dependency audits (pip-audit, npm audit), container
+scanning (trivy; fixable HIGH/CRITICAL fail the build) and a k6 load test with latency and error thresholds.
 
-- Architecture decisions: [`docs/adr/`](docs/adr) (0001–0018)
-- Operations runbook: [`docs/runbooks/services.md`](docs/runbooks/services.md)
-- Compliance policies (RBI, NPCI, TRAI, DPDP): [`docs/compliance/`](docs/compliance)
-- Provider integration notes: [`docs/integrations/`](docs/integrations)
-- Product and architecture specs: [`00_SOURCE_OF_TRUTH/`](00_SOURCE_OF_TRUTH)
+## Deploy and operate
+
+- Production (one server, Docker Compose, Caddy TLS): [`deploy/README.md`](deploy/README.md)
+- Demo (Hugging Face Space): [`docs/deployment/huggingface.md`](docs/deployment/huggingface.md)
+- Incidents and rollback: [`docs/runbooks/incident-response.md`](docs/runbooks/incident-response.md)
+- Security: [`docs/security/`](docs/security/README.md) · API: [`docs/api/`](docs/api/README.md) ·
+  Integrations: [`docs/integrations/`](docs/integrations/INDEX.md)
 
 ## Security
 
-Secrets live only in `.env` / `apps/web/.env.local` (git-ignored). Report vulnerabilities privately to the
-maintainer; do not open public issues for them.
+Secrets live only in `.env` files, Space secrets or GitHub secrets — never in git. Report vulnerabilities privately
+to the maintainer; please do not open public issues for them.

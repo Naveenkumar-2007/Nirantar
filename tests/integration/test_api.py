@@ -102,7 +102,8 @@ def test_settings_api_versioning_rbac_and_validation(demo: dict[str, Any]) -> No
     owner, viewer = h(demo["api_keys"]["owner"]), h(demo["api_keys"]["viewer"])
     got = c.get("/v1/settings", headers=viewer).json()
     assert got["can_edit"] is False and set(got["namespaces"]) == {"channels", "strategy", "effects",
-                                                                   "experiments", "policy", "retention", "operations"}
+                                                                   "experiments", "policy", "retention", "operations",
+                                                                   "automation"}
     # the seeder ran learning.refresh; 25 customers is too little evidence, and the API says so honestly
     assert got["effective"]["sources"]["effects"] == "prior:insufficient_evidence"
     ch = got["namespaces"]["channels"]

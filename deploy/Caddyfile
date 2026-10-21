@@ -28,11 +28,32 @@
 	handle /voice/* {
 		reverse_proxy api:8000
 	}
-	handle /health {
+	@probes path /health /ready /version
+	handle @probes {
 		reverse_proxy api:8000
 	}
 	handle {
 		reverse_proxy web:3000
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Machine endpoints on their own host (api.<root>): provider webhooks, the Exotel Voicebot stream and health.
+# The merchant API (/v1/*) is NOT here: it is reachable only by the web server on the private network.
+{$NIRANTAR_API_DOMAIN} {
+	import security
+	request_body {
+		max_size 2MB
+	}
+	@machine path /webhooks/* /voice/* /health /ready /version
+	handle @machine {
+		reverse_proxy api:8000
+	}
+	handle {
+		respond 404
 	}
 	log {
 		output stdout

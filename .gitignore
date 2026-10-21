@@ -24,3 +24,5 @@ mlartifacts/
 .import_linter_cache/
 evals/results/live_eval_*.json
 evals/results/agents_latest.json
+scripts/load/k6-summary.json
+.local/

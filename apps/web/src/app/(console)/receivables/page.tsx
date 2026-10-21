@@ -20,7 +20,7 @@ const STEP: Record<string, string> = { reminder: "reminded", due: "due-date mess
 export const metadata = { title: "Receivables" };
 
 export default async function ReceivablesPage() {
-  const [d, cust] = await Promise.all([api<Data>("/v1/invoices"), api<{ items: Customer[] }>("/v1/customers?limit=200")]);
+  const [d, cust] = await Promise.all([api<Data>("/v1/invoices"), api<{ items: Customer[] }>("/v1/customers?limit=100")]);
   const a = d.ageing;
   const maxB = Math.max(1, ...Object.values(a.buckets).map((b) => b.minor));
   const today = new Date().toISOString().slice(0, 10);

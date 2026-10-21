@@ -5,6 +5,7 @@ import {
 import { api } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import { Card, Mono, PageHeader } from "@/components/kit";
+import { AutomationSwitch } from "./automation-switch";
 
 type Me = { businesses: { tenant_id: string; name: string; roles: string[] }[] };
 
@@ -21,10 +22,13 @@ const SECTIONS = [
 export const metadata = { title: "Settings" };
 
 export default async function SettingsPage() {
-  const [session, me] = await Promise.all([getSession(), api<Me>("/v1/me").catch(() => null)]);
+  const [session, me, automation] = await Promise.all([getSession(), api<Me>("/v1/me").catch(() => null),
+    api<{ paused: boolean; reason: string }>("/v1/automation").catch(() => null)]);
   const businesses = me?.businesses ?? [];
   const tenant = businesses.find((b) => b.tenant_id === session?.tenant)?.tenant_id ?? businesses[0]?.tenant_id;
-  const base = (process.env.NIRANTAR_APP_URL ?? "https://app.your-domain.example").replace(/\/$/, "");
+  // providers call the machine host (api.<domain>) in production; the demo serves everything from one host
+  const base = (process.env.NIRANTAR_WEBHOOK_BASE_URL ?? process.env.NIRANTAR_APP_URL ?? "https://api.your-domain.example")
+    .replace(/\/$/, "");
   const hooks: [string, string, string][] = [
     ["Razorpay", `${base}/webhooks/razorpay/${tenant ?? "<your-business-id>"}`,
       "Dashboard → Settings → Webhooks. Events: payment.*, order.paid, refund.*, payment.dispute.*, token.*. Use your webhook secret."],
@@ -45,6 +49,12 @@ export default async function SettingsPage() {
           </Link>
         ))}
       </div>
+
+      {automation && (
+        <Card title="Kill switch" description="Stop all automated outreach and charging for this business in one step." className="mt-6">
+          <AutomationSwitch paused={automation.paused} reason={automation.reason} />
+        </Card>
+      )}
 
       <Card title="Security" description="Sign-in is handled by Nirantar's identity service; your password never reaches the app." className="mt-6">
         <div className="flex flex-wrap gap-3">

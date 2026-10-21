@@ -161,3 +161,54 @@ jobs:
           vuln-type: os,library
       - name: runs as non-root
         run: test "$(docker image inspect -f '{{.Config.User}}' nirantar-${{ matrix.name }}:ci)" != ""
+
+  e2e:
+    name: browser e2e · accessibility · load
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [static, web]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: build the demo image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          tags: nirantar-space:e2e
+          load: true
+          push: false
+          cache-from: type=gha,scope=space
+      - name: start it and wait until ready
+        run: |
+          docker run -d --name demo -p 7860:7860 nirantar-space:e2e
+          for i in $(seq 1 60); do curl -fsS http://localhost:7860/ready && exit 0; sleep 5; done
+          docker logs demo | tail -80; exit 1
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - name: browser tests (Playwright, desktop + mobile, axe accessibility)
+        working-directory: apps/web
+        env: { NIRANTAR_E2E_URL: "http://localhost:7860", CI: "1" }
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: demo keys for the load test (random per container start, masked)
+        run: |
+          read -r VIEW OWN < <(docker exec demo python -c 'import json; k=json.load(open("/home/user/data/seed.json"))["api_keys"]; print(k["viewer"], k["owner"])')
+          echo "::add-mask::$VIEW"; echo "::add-mask::$OWN"
+          echo "READ_KEY=$VIEW" >> "$GITHUB_ENV"; echo "WRITE_KEY=$OWN" >> "$GITHUB_ENV"
+      - name: load test (k6 thresholds fail the job)
+        run: |
+          docker run --rm --network container:demo -v "$PWD/scripts/load:/s" -e READ_KEY -e WRITE_KEY \
+            grafana/k6:1.8.2 run --summary-export=/s/k6-summary.json /s/api.js
+      - if: failure()
+        run: docker logs demo | tail -200
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-reports
+          path: |
+            apps/web/playwright-report
+            scripts/load/k6-summary.json
+          if-no-files-found: ignore

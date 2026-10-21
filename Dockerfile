@@ -41,7 +41,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
        > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector \
-    && apt-get purge -y gnupg && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+    && apt-get purge -y gnupg && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
+# (the Debian snakeoil TLS key is never used — Postgres listens on localhost only — and no image ships a private key)
 
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 COPY --from=redpandadata/redpanda:v26.2.4 /opt/redpanda /opt/redpanda

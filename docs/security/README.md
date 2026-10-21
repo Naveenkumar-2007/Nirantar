@@ -15,6 +15,8 @@ How Nirantar's security is enforced, and what CI checks on every change (`.githu
 | LLM inputs | `security/guardrails.py`: NFKC normalisation, hidden/bidirectional character removal, PII redaction, injection detection, fencing |
 | Agents | import contracts: agents can never import provider adapters or the database (`lint-imports`) |
 | Demo isolation | `core/demo.py`: mock payments only, mock messages, voice off; refuses to start with real credentials |
+| Kill switch | `POST /v1/automation/pause` (agents:operate) blocks every agent write/money action at the gateway at once; audited |
+| MFA | Keycloak TOTP (authenticator app) via Settings → Security; brute-force protection; password policy length ≥ 10 |
 | Secrets | never in git (`.env` ignored, gitleaks on full history); tenant secrets encrypted with `DATA_KEYS`; API keys peppered and hashed |
 
 ## CI scan policy

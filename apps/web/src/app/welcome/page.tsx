@@ -6,7 +6,7 @@ import {
 import { BrandMark, Wordmark } from "@/components/brand";
 
 export const metadata = {
-  title: "Nirantar — revenue recovery you can prove",
+  title: { absolute: "Nirantar — revenue recovery you can prove" },
   description: "Nirantar recovers failed subscription payments, abandoned checkouts, overdue invoices and broken "
     + "payment promises — within policy, on WhatsApp and voice, in Indian languages — and proves every rupee "
     + "against a holdout.",

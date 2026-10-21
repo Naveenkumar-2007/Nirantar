@@ -130,6 +130,8 @@ class EventBridge:
             outcome = await self._wake_invoice(ev)
         elif t == "checkout.updated":
             outcome = await self._checkout(ev)
+        elif t in ("subscription.halted", "subscription.cancelled", "subscription.paused"):
+            outcome = await self._provider_stopped(ev)
         else:
             outcome = "ignored"
         self.stats[f"{t}:{outcome}"] += 1
@@ -208,6 +210,19 @@ class EventBridge:
         except WorkflowAlreadyStartedError:
             return "already_started"
         return "started"
+
+    async def _provider_stopped(self, ev: EventEnvelope) -> str:
+        """The provider stopped retrying (ADR-0031): each open debit cycle may now recover without racing it."""
+        woke = 0
+        for debit_id in ev.payload.get("open_debits") or []:
+            try:
+                await self.client.get_workflow_handle(workflow_id(ev.tenant_id, debit_id)).signal(
+                    "provider_stopped", {"event_type": ev.event_type})
+                woke += 1
+            except RPCError as exc:
+                if exc.status != RPCStatusCode.NOT_FOUND:
+                    raise
+        return f"woke:{woke}"
 
     async def _checkout(self, ev: EventEnvelope) -> str:
         """Checkout drop-off recovery (ADR-0028): the first event starts the checkout's workflow; later ones wake it."""

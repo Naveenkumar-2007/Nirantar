@@ -224,6 +224,18 @@ class DebitActivities:
         return {"scanned": report.scanned, "errors": report.errors[:3], "debit_status": status,
                 "payment_event": event}
 
+    @activity.defn(name="provider_retry_state")
+    def provider_retry_state(self, step: StepInput) -> dict[str, Any]:
+        """Is the payment provider still retrying this debit by itself (ADR-0031)? Until when?"""
+        from nirantar.payments.provider_retry import retry_window_end
+
+        c_ = step.cycle
+        with tenant_tx(c_.tenant_id, self.d.engine) as c:
+            end = retry_window_end(c, c_.tenant_id, c_.debit_id)
+        if end is None or end <= self._now(step):
+            return {"retrying_until": None}
+        return {"retrying_until": end.isoformat()}
+
     @activity.defn(name="plan_retry")
     def plan_retry(self, step: StepInput) -> dict[str, Any]:
         """Mandate retry sequencer (ADR-0029): diagnose the latest failed charge, decide whether and when to retry,
@@ -405,4 +417,4 @@ class DebitActivities:
     def all(self) -> list[Any]:
         return [self.open_case, self.predict_risk, self.pre_debit, self.mark_attempting, self.reconcile, self.collect,
                 self.poll_link, self.handle_failure, self.record_reply, self.promise_remind, self.promise_resolve,
-                self.verify_and_close, self.plan_retry, self.retry_charge]
+                self.verify_and_close, self.plan_retry, self.retry_charge, self.provider_retry_state]

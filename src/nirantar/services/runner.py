@@ -163,7 +163,15 @@ async def main() -> None:
     engine = create_engine(os.environ.get(
         "DATABASE_URL", "postgresql+psycopg://nirantar_app:nirantar_app@localhost:25432/nirantar"), pool_pre_ping=True,
         pool_size=20)
-    resolver = ProviderResolver(engine)
+    from nirantar.core.demo import is_demo
+
+    # the demo's businesses are connected to the mock provider, which exists only where a process injects it
+    injected: dict[str, Any] = {}
+    if is_demo():
+        from nirantar.payments.providers.mock import MockProvider
+
+        injected["mock"] = MockProvider(webhook_secret="whsec_demo")   # noqa: S106 - the demo's fake secret
+    resolver = ProviderResolver(engine, injected=injected)
     from nirantar.approvals.executor import default_comms
 
     comms = default_comms(engine)

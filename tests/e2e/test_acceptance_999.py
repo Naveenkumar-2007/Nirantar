@@ -2,7 +2,8 @@
 
 Merchant → customer → ₹999 subscription → debit scheduled → M1 predicts risk → pre-debit notice →
 Temporal sleeps to the debit → provider debit FAILS (signed webhook) → ingress → processing →
-payment.failed event → workflow signal → Conductor: triage → compliance eligibility → holdout
+payment.failed event → workflow signal → the provider retries by itself, so Nirantar contacts nobody (ADR-0031) →
+the provider HALTS the subscription (signed webhook) → subscription marked halted → workflow woken → Conductor: triage → compliance eligibility → holdout
 assignment → Contact Arbiter → MCP: payment link + WhatsApp (LLM draft, amount-checked) → exposure →
 Temporal waits (contact windows / replies) → customer reply → customer pays → webhook → Verifier →
 ledger settled → workflow verifies via MCP → outcome + labels + experiment outcome → live evaluation.
@@ -130,6 +131,21 @@ async def test_acceptance_999_rupee_subscription(app_engine: Engine) -> None:
                 assert ing.status_code == 200
                 assert process_raw_event(app_engine, mock, tenant, str(ing.raw_event_id)).event_type == "payment.failed"
                 assert await signal_for_event(env.client, _latest_event(app_engine, tenant, "payment.failed", debit))
+
+                # ---------------- the provider retries this charge itself: no contact, no link (no double charge)
+                await _wait_for(handle, lambda s: s["stage"] == "provider_retrying")
+                assert not [m for m in sink.messages if "mock.pay" in m.text]
+                # ---------------- its retries run out: subscription.halted → Nirantar takes over
+                headers, body = mock.webhook_for("subscription.halted", "subscription",
+                                                 {"id": provider_sub, "entity": "subscription", "status": "halted"})
+                ing = ingest_webhook(app_engine, mock, tenant, headers, body)
+                assert process_raw_event(app_engine, mock, tenant, str(ing.raw_event_id)).event_type ==                     "subscription.halted"
+                halted = _latest_event(app_engine, tenant, "subscription.halted", provider_sub)
+                assert halted.payload["status"] == "halted" and debit in halted.payload["open_debits"]
+                with tenant_tx(tenant, app_engine) as c:
+                    assert c.execute(text("SELECT status FROM billing.subscriptions WHERE subscription_id=:s"),
+                                     {"s": sub}).scalar_one() == "halted"
+                await handle.signal("provider_stopped", {"event_type": "subscription.halted"})
 
                 st = await _wait_for(handle, lambda s: s["stage"] in ("awaiting_recovery", "waiting_contact_window"))
                 for _ in range(30):  # if it's night in IST, the workflow waits for the contact window

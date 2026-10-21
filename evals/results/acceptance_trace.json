@@ -1,51 +1,51 @@
 {
   "scenario": "BB-§53 ₹999 subscription, failed debit recovered via WhatsApp",
-  "generated_at": "2026-10-07T18:16:33.322728+00:00",
-  "tenant_id": "ten_01M4BS9A8AX05XFSZKBDA8527B",
-  "debit_id": "dbt_01M4BS9B7015TNB284X3A85KCK",
+  "generated_at": "2026-10-21T17:09:59.950951+00:00",
+  "tenant_id": "ten_01M5FQ1EDCVTEHCS2W4400NBNH",
+  "debit_id": "dbt_01M5FQ1EKS35256V9ZDDRJBS79",
   "llm_mode": "stub",
   "workflow_result": {
-    "case_id": "cas_01M4BS9B7015TNB284X3A85KCK",
+    "case_id": "cas_01M5FQ1EKS35256V9ZDDRJBS79",
     "outcome": "recovered",
     "risk": {
       "cash_day_distance": 0.0,
       "cold_start": true,
       "model_version": "prior-v1",
       "p_fail": 0.15,
-      "prediction_id": "prd_01M4BS9MN9QTKA4QZEPXPDC35J",
+      "prediction_id": "prd_01M5FQ1TA37KFFJ86YVRQ6P9P1",
       "served_by": "prior"
     },
     "trace": [
       {
         "activity": "open_case",
-        "at": "2026-10-07T18:16:31.480000+00:00",
+        "at": "2026-10-21T17:09:57.549000+00:00",
         "result": {
-          "case_id": "cas_01M4BS9B7015TNB284X3A85KCK"
+          "case_id": "cas_01M5FQ1EKS35256V9ZDDRJBS79"
         },
         "stage": "open"
       },
       {
         "activity": "predict_risk",
-        "at": "2026-10-07T18:16:31.594000+00:00",
+        "at": "2026-10-21T17:09:57.640000+00:00",
         "result": {
           "cash_day_distance": 0.0,
           "cold_start": true,
           "model_version": "prior-v1",
           "p_fail": 0.15,
-          "prediction_id": "prd_01M4BS9MN9QTKA4QZEPXPDC35J",
+          "prediction_id": "prd_01M5FQ1TA37KFFJ86YVRQ6P9P1",
           "served_by": "prior"
         },
         "stage": "predict"
       },
       {
         "activity": "pre_debit",
-        "at": "2026-10-07T18:16:31.664000+00:00",
+        "at": "2026-10-21T17:09:57.707000+00:00",
         "result": {
           "notice": {
-            "action_id": "act_01M4BS9MPV05930TK7A7QF7TJ3",
+            "action_id": "act_01M5FQ1TBPVRGWP7XPRQN2RRWT",
             "provider_ref": "wamid.mock000001",
             "status": "executed",
-            "template_ref": "sms.predebit_notice@en:v0"
+            "template_ref": "sms.predebit_notice@te:v0"
           },
           "plan": {
             "enhanced_notice": false,
@@ -60,7 +60,7 @@
       },
       {
         "activity": "mark_attempting",
-        "at": "2026-10-10T18:16:21.974000+00:00",
+        "at": "2026-10-24T17:09:45.696000+00:00",
         "result": {
           "status": "attempting"
         },
@@ -68,7 +68,7 @@
       },
       {
         "activity": "collect",
-        "at": "2026-10-10T18:16:21.997000+00:00",
+        "at": "2026-10-24T17:09:45.723000+00:00",
         "result": {
           "method": "provider_subscription",
           "status": "provider_charges"
@@ -76,14 +76,31 @@
         "stage": "collecting"
       },
       {
+        "activity": "provider_retry_state",
+        "at": "2026-10-24T17:14:57.927000+00:00",
+        "result": {
+          "retrying_until": "2026-10-28T05:14:57.864000+00:00"
+        },
+        "stage": "awaiting_payment"
+      },
+      {
+        "activity": "plan_retry",
+        "at": "2026-10-24T17:14:58.204000+00:00",
+        "result": {
+          "reason": "not collected by mandate",
+          "retry": false
+        },
+        "stage": "planning_retry"
+      },
+      {
         "activity": "handle_failure",
-        "at": "2026-10-10T18:21:31.889000+00:00",
+        "at": "2026-10-24T17:14:58.224000+00:00",
         "result": {
           "actions": [],
           "chosen_arm": null,
           "exposure_arm": "deferred",
           "incident": null,
-          "retry_after": "2026-10-11T03:30:00+00:00",
+          "retry_after": "2026-10-25T03:30:00+00:00",
           "trace": [
             {
               "category": "INSUFFICIENT_FUNDS",
@@ -94,7 +111,7 @@
               "step": "triage"
             },
             {
-              "action_id": "act_01M4BS9N0ZFWEMZ63RZDF32QSW",
+              "action_id": "act_01M5FQ1TYBBK0C4AWPZTPE6QC7",
               "language": "te",
               "step": "context"
             },
@@ -110,12 +127,12 @@
                   "NIR-GOV-CONTACT-WINDOW-001"
                 ]
               },
-              "retry_after": "2026-10-11T03:30:00+00:00",
+              "retry_after": "2026-10-25T03:30:00+00:00",
               "step": "eligibility"
             },
             {
               "arm": "treatment",
-              "experiment_id": "exp_01M4BS9B6T5HRFJ3RGM2APE0PE",
+              "experiment_id": "exp_01M5FQ1EKB4Y0GCE7T7D6V2TZT",
               "step": "assignment"
             },
             {
@@ -136,7 +153,7 @@
             },
             {
               "arm": "deferred",
-              "retry_after": "2026-10-11T03:30:00+00:00",
+              "retry_after": "2026-10-25T03:30:00+00:00",
               "step": "exposure"
             }
           ],
@@ -152,17 +169,17 @@
       },
       {
         "activity": "handle_failure",
-        "at": "2026-10-11T03:30:00.008000+00:00",
+        "at": "2026-10-25T03:30:00.008000+00:00",
         "result": {
           "actions": [
             {
-              "action_id": "act_01M4BS9NFKXNSV93R7VRVNQSRC",
-              "provider_ref": "plink_mock00000004",
+              "action_id": "act_01M5FQ1VQ354KTRB1JM5N508EX",
+              "provider_ref": "plink_mock00000005",
               "status": "executed",
               "tool": "gateway.create_payment_link"
             },
             {
-              "action_id": "act_01M4BS9NJ6DWK0P5K5CYAE8X3Q",
+              "action_id": "act_01M5FQ1VV4G0KJ3EC5WM92484Y",
               "denied_by": [],
               "draft_source": "llm",
               "language": "te",
@@ -186,7 +203,7 @@
               "step": "triage"
             },
             {
-              "action_id": "act_01M4BS9N9X2QWVZVZ9348MZC34",
+              "action_id": "act_01M5FQ1VG0MHGT9NBX4WR2VZ78",
               "language": "te",
               "step": "context"
             },
@@ -205,7 +222,7 @@
             },
             {
               "arm": "treatment",
-              "experiment_id": "exp_01M4BS9B6T5HRFJ3RGM2APE0PE",
+              "experiment_id": "exp_01M5FQ1EKB4Y0GCE7T7D6V2TZT",
               "step": "assignment"
             },
             {
@@ -223,13 +240,13 @@
             {
               "results": [
                 {
-                  "action_id": "act_01M4BS9NFKXNSV93R7VRVNQSRC",
-                  "provider_ref": "plink_mock00000004",
+                  "action_id": "act_01M5FQ1VQ354KTRB1JM5N508EX",
+                  "provider_ref": "plink_mock00000005",
                   "status": "executed",
                   "tool": "gateway.create_payment_link"
                 },
                 {
-                  "action_id": "act_01M4BS9NJ6DWK0P5K5CYAE8X3Q",
+                  "action_id": "act_01M5FQ1VV4G0KJ3EC5WM92484Y",
                   "denied_by": [],
                   "draft_source": "llm",
                   "language": "te",
@@ -244,7 +261,7 @@
             {
               "arm": "whatsapp",
               "exposure": {
-                "exposure_id": "xpo_01M4BS9NNPV6PBNYT8P6J3VJH3"
+                "exposure_id": "xpo_01M5FQ1VYA20W0R44F0EN3BAW5"
               },
               "step": "exposure"
             }
@@ -261,32 +278,32 @@
       },
       {
         "activity": "record_reply",
-        "at": "2026-10-11T04:21:32.224000+00:00",
+        "at": "2026-10-25T04:14:58.795000+00:00",
         "result": {
           "ack_error": null,
           "acknowledged": "executed",
           "intent": "promise_to_pay",
-          "memory_id": "mem_01M4BS9NRD2YD7RXP12X3KM5S2",
-          "promise_id": "prm_01M4BS9NRRRRFDTG0EA25KXH7S",
-          "promised_date": "2026-10-11",
+          "memory_id": "mem_01M5FQ1W0YRFSGQM6Z5WF39QTV",
+          "promise_id": "prm_01M5FQ1W16FCV8ZDQ7R6X8W2X3",
+          "promised_date": "2026-10-25",
           "status": "executed"
         },
         "stage": "awaiting_recovery"
       },
       {
         "activity": "promise_remind",
-        "at": "2026-10-11T04:21:32.335000+00:00",
+        "at": "2026-10-25T04:14:58.929000+00:00",
         "result": {
           "error": null,
           "sent": true,
           "status": "executed",
-          "url": "https://mock.pay/dbt_01M4BS9B7015TNB284X3A85KCK.1"
+          "url": "https://mock.pay/dbt_01M5FQ1EKS35256V9ZDDRJBS79.1"
         },
         "stage": "promised"
       },
       {
         "activity": "promise_resolve",
-        "at": "2026-10-11T04:21:32.527000+00:00",
+        "at": "2026-10-25T04:14:59.115000+00:00",
         "result": {
           "kept": true,
           "resolved": 1
@@ -295,18 +312,18 @@
       },
       {
         "activity": "verify_and_close",
-        "at": "2026-10-11T04:21:32.559000+00:00",
+        "at": "2026-10-25T04:14:59.139000+00:00",
         "result": {
           "evidence": {
-            "evidence_hash": "7f68ef8b9acec0260031c497f408711589f15f69056eadf342f424e47e76efa2",
-            "provider_ref": "pay_mock00000005",
+            "evidence_hash": "9e453cf81dd07dbbdcab996f4c313af072af4a0a20671273736f63ff1568e6bf",
+            "provider_ref": "pay_mock00000006",
             "reason": "captured_and_matched",
             "verified": true
           },
-          "experiment_outcome_id": "out_01M4BS9P4FXB16T69BM65GTPY5",
+          "experiment_outcome_id": "out_01M5FQ1WCNB1TTZ99YZWWEE2YX",
           "label_ids": [
-            "lbl_01M4BS9P4CZ969SPBKKRPAT5S8",
-            "lbl_01M4BS9P4E78K972FTCJN6A00E"
+            "lbl_01M5FQ1WCJ00TE2PY3MWKYY8T6",
+            "lbl_01M5FQ1WCNRCBARM69BP1RT0M4"
           ],
           "live_eval": {
             "brier": 0.7224999999999999,
@@ -319,10 +336,10 @@
             "n_labelled": 1,
             "note": "too few labels for reliable metrics",
             "observed_rate": 1.0,
-            "tenant_id": "ten_01M4BS9A8AX05XFSZKBDA8527B"
+            "tenant_id": "ten_01M5FQ1EDCVTEHCS2W4400NBNH"
           },
           "outcome": "recovered",
-          "outcome_event_id": "evt_01M4BS9P4J6D3K32H4G3Q7FEHE",
+          "outcome_event_id": "evt_01M5FQ1WCNNRF7PZ304YN2PQ8N",
           "receipt": null,
           "verified": true
         },
@@ -343,8 +360,9 @@
       "outcome.recovered": 1,
       "payment.captured": 1,
       "payment.failed": 1,
-      "provider.webhook_received": 2,
-      "subscription.debit_scheduled": 1
+      "provider.webhook_received": 3,
+      "subscription.debit_scheduled": 1,
+      "subscription.halted": 1
     },
     "experiment": {
       "exposure": [
@@ -484,19 +502,19 @@
     "messages": [
       {
         "channel": "sms",
-        "text": "Reminder: ₹999.00 will be debited on 10 Oct 2026 for your subscription. Reply STOP to manage your mandate."
+        "text": "గమనిక: మీ subscription కోసం 24 Oct 2026 న ₹999.00 డెబిట్ అవుతుంది. మాండేట్ నిర్వహించడానికి STOP అని పంపండి."
       },
       {
         "channel": "whatsapp",
-        "text": "నమస్తే Priya, Chai Club కోసం ₹999.00 చెల్లింపు పెండింగ్‌లో ఉంది. ఇక్కడ చెల్లించండి: https://mock.pay/dbt_01M4BS9B7015TNB284X3A85KCK.1"
+        "text": "నమస్తే Priya, Chai Club కోసం ₹999.00 చెల్లింపు పెండింగ్‌లో ఉంది. ఇక్కడ చెల్లించండి: https://mock.pay/dbt_01M5FQ1EKS35256V9ZDDRJBS79.1"
       },
       {
         "channel": "whatsapp",
-        "text": "ధన్యవాదాలు Priya, మీరు 11 Oct 2026 లోపు చెల్లిస్తారని మేము నమోదు చేసుకున్నాము."
+        "text": "ధన్యవాదాలు Priya, మీరు 25 Oct 2026 లోపు చెల్లిస్తారని మేము నమోదు చేసుకున్నాము."
       },
       {
         "channel": "whatsapp",
-        "text": "నమస్తే Priya, మీరు చెప్పినట్లుగా, ఈరోజు మీ subscription ₹999.00 చెల్లింపు రోజు. ఇక్కడ సురక్షితంగా చెల్లించండి: https://mock.pay/dbt_01M4BS9B7015TNB284X3A85KCK.1"
+        "text": "నమస్తే Priya, మీరు చెప్పినట్లుగా, ఈరోజు మీ subscription ₹999.00 చెల్లింపు రోజు. ఇక్కడ సురక్షితంగా చెల్లించండి: https://mock.pay/dbt_01M5FQ1EKS35256V9ZDDRJBS79.1"
       }
     ]
   }

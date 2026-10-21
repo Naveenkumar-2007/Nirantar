@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { cookies } from "next/headers";
 import { api } from "@/lib/api";
 import { getSession } from "@/lib/auth";
@@ -17,6 +18,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
     (businesses.length === 1 ? businesses[0] : undefined);
   const open = (await cookies()).get("sidebar_state")?.value !== "false";
   const demo = process.env.NIRANTAR_DEMO === "1";
+  const automation = await api<{ paused: boolean; reason: string }>("/v1/automation").catch(() => null);
   return (
     <SidebarProvider defaultOpen={open}>
       <AppSidebar user={session ? { name: session.name, email: session.email } : null} businesses={businesses}
@@ -35,6 +37,13 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             </span>
           )}
         </header>
+        {automation?.paused && (
+          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-danger-soft px-4 py-2 text-sm text-danger md:px-8">
+            <strong>Automation is paused.</strong>
+            <span>No agent or batch will contact customers or charge anyone{automation.reason ? ` — ${automation.reason}` : ""}.</span>
+            <Link href="/settings" className="underline underline-offset-2">Resume in Settings</Link>
+          </div>
+        )}
         <main className="min-w-0 flex-1 px-4 py-6 md:px-8">{children}</main>
       </SidebarInset>
     </SidebarProvider>

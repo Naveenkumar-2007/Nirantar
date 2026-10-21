@@ -22,6 +22,7 @@ with workflow.unsafe.imports_passed_through():
 PAY_BY_LINK = "pay-by-link-collection-v1"          # P8.6: patched in; replay-safe for histories recorded before
 PROMISES = "promise-to-pay-v1"                       # P10: honour a customer's promised date
 MANDATE_RETRY = "mandate-retry-v1"                   # ADR-0029: reason-aware mandate retries before contact rounds
+PROVIDER_RETRIES = "provider-retry-window-v1"        # ADR-0031: never race a provider that is still retrying
 PROMISE_MAX = timedelta(days=30)
 LINK_POLL = timedelta(minutes=30)
 COLLECT_TRIES = 3
@@ -44,6 +45,7 @@ class DebitCycleWorkflow:
         self._promise: str | None = None      # ISO date the customer promised to pay (patched path only)
         self._promise_polling = False
         self._honouring: str | None = None    # the promise currently being honoured
+        self._provider_stopped = False        # the provider halted/cancelled the subscription (ADR-0031)
 
     # ---- signals / queries ------------------------------------------------------
     @workflow.signal
@@ -53,6 +55,10 @@ class DebitCycleWorkflow:
         self._payment = event
         if event.get("event_type") == "payment.captured":
             self._captured = True
+
+    @workflow.signal
+    def provider_stopped(self, _: dict[str, Any]) -> None:
+        self._provider_stopped = True
 
     @workflow.signal
     def customer_reply(self, reply: dict[str, Any]) -> None:
@@ -228,7 +234,21 @@ class DebitCycleWorkflow:
             outcome = "paid_on_time"
         else:
             failure = self._payment or {"event_type": "payment.unknown", "error_code": None, "error_reason": None}
-            if workflow.patched(MANDATE_RETRY):
+            if workflow.patched(PROVIDER_RETRIES):
+                state = await self._act("provider_retry_state", self._step(inp, case_id))
+                if state.get("retrying_until"):
+                    # the provider retries this charge itself: a link now could make the customer pay twice
+                    self.stage = "provider_retrying"
+                    until = datetime.fromisoformat(state["retrying_until"])
+                    while not self._captured and not self._provider_stopped and workflow.now() < until:
+                        try:
+                            await workflow.wait_condition(lambda: self._captured or self._provider_stopped,
+                                                          timeout=min(timedelta(hours=6), until - workflow.now()))
+                        except TimeoutError:
+                            recon = await self._act("reconcile", self._step(inp, case_id))
+                            if recon.get("payment_event"):
+                                self.payment_update(recon["payment_event"])
+            if workflow.patched(MANDATE_RETRY) and not self._captured:
                 failure = await self._mandate_retries(inp, case_id, failure)
             deadline = workflow.now() + timedelta(days=inp.recovery_window_days)
             rounds = 0
