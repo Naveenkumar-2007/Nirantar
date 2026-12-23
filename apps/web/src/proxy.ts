@@ -11,6 +11,7 @@ const REFRESH_MAX_AGE = 60 * 60 * 24;
 export async function proxy(request: NextRequest) {
   if (!oidcEnabled()) return NextResponse.next();
   const { pathname, search } = request.nextUrl;
+  if (pathname === "/api/runtime" || pathname === "/robots.txt" || pathname === "/sitemap.xml" || pathname === "/workforce/renewal.webp") return NextResponse.next();
   if (PUBLIC.some((p) => pathname.startsWith(p))) return NextResponse.next();
 
   const session = await unseal<Session>(request.cookies.get(SESSION_COOKIE)?.value);

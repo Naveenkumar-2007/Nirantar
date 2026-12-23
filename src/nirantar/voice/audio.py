@@ -58,6 +58,11 @@ class EndOfUtterance:
         self._utt = bytearray()
         self._speech = 0
         self._quiet = 0
+        self.incomplete = False
+
+    @property
+    def pending_speech(self) -> bool:
+        return self.incomplete or bool(self._speech) or rms(bytes(self._buf)) >= self.threshold
 
     def feed(self, pcm: bytes) -> bytes | None:
         self._buf.extend(pcm)
@@ -70,10 +75,17 @@ class EndOfUtterance:
                 self._speech += 1
                 self._quiet = 0
                 self._utt.extend(frame)
+                if len(self._utt) >= self.frame_bytes * (30_000 // FRAME_MS):
+                    self.incomplete = True
+                    done = bytes(self._utt)
+                    self._utt.clear()
+                    self._speech = self._quiet = 0
             elif self._speech:
                 self._quiet += 1
                 self._utt.extend(frame)
                 if self._quiet >= self.silence_frames:
+                    if self._speech < self.min_speech_frames or done is not None:
+                        self.incomplete = True
                     if self._speech >= self.min_speech_frames:
                         done = bytes(self._utt)
                     self._utt.clear()

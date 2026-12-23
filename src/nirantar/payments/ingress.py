@@ -16,6 +16,7 @@ from sqlalchemy import Engine, text
 from nirantar.contracts.events import make_event
 from nirantar.core.clock import Clock, SystemClock
 from nirantar.core.ids import new_id
+from nirantar.core.payment_mode import payment_mode
 from nirantar.db.session import tenant_tx
 from nirantar.db.stores import Outbox
 from nirantar.payments.domain import PaymentProvider, ProviderError
@@ -45,8 +46,8 @@ def ingest_webhook(engine: Engine, provider: PaymentProvider, tenant_id: str, he
     with tenant_tx(tenant_id, engine) as c:
         account = c.execute(
             text("SELECT webhook_secret_ref FROM core.provider_accounts WHERE tenant_id=:t AND provider=:p "
-                 "ORDER BY mode DESC LIMIT 1"),
-            {"t": tenant_id, "p": provider.name},
+                 "AND mode=:m"),
+            {"t": tenant_id, "p": provider.name, "m": payment_mode()},
         ).one_or_none()
     if account is None:
         return IngestResult(404, reason="unknown_account")  # don't reveal which part was wrong
@@ -56,14 +57,17 @@ def ingest_webhook(engine: Engine, provider: PaymentProvider, tenant_id: str, he
         return IngestResult(503, reason="webhook_secret_unavailable")  # provider will retry later
     if not provider.verify_webhook(headers, raw_body, secret):
         return IngestResult(401, reason="bad_signature")  # unauthenticated bodies are not stored
+    digest = hashlib.sha256(raw_body).hexdigest()
     try:
         normalized = provider.parse_webhook(headers, raw_body)
         event_type, provider_event_id = normalized.provider_event_type, normalized.provider_event_id
         mapped = normalized.event_type
-    except (ProviderError, json.JSONDecodeError, KeyError) as exc:
+    except (ProviderError, ValueError, TypeError, KeyError, OverflowError, OSError, RecursionError) as exc:
+        if isinstance(exc, ProviderError) and exc.retryable:
+            return IngestResult(503, reason="parser_unavailable")
         # Authentic but unmapped/unparseable: keep the raw bytes, ack so the provider doesn't disable us.
-        event_type, provider_event_id, mapped = "unparsed", hashlib.sha256(raw_body).hexdigest(), None
-        parse_error: str | None = str(exc)[:500]
+        event_type, provider_event_id, mapped = "unparsed", digest, None
+        parse_error: str | None = type(exc).__name__
     else:
         parse_error = None
 
@@ -78,10 +82,23 @@ def ingest_webhook(engine: Engine, provider: PaymentProvider, tenant_id: str, he
             ),
             {"t": tenant_id, "r": raw_event_id, "p": provider.name, "pe": provider_event_id, "et": event_type,
              "now": now, "h": json.dumps(_safe_headers(headers)), "b": raw_body,
-             "bh": hashlib.sha256(raw_body).hexdigest(), "st": "received" if mapped else "rejected",
+             "bh": digest, "st": "received" if mapped else "rejected",
              "err": parse_error},
         ).one_or_none()
         if inserted is None:
+            # A new statement sees the winning commit after a concurrent unique-key conflict.
+            prior = c.execute(text(
+                "SELECT raw_event_id,body_sha256 FROM ingest.provider_events "
+                "WHERE tenant_id=:t AND provider=:p AND provider_event_id=:id"),
+                {"t": tenant_id, "p": provider.name, "id": provider_event_id}).one()
+            if prior.body_sha256 != digest:
+                c.execute(text(
+                    "INSERT INTO ingest.webhook_conflicts "
+                    "(tenant_id,raw_event_id,original_sha256,conflicting_sha256,detected_at) "
+                    "VALUES (:t,:r,:original,:incoming,:at) ON CONFLICT DO NOTHING"),
+                    {"t": tenant_id, "r": prior.raw_event_id, "original": prior.body_sha256,
+                     "incoming": digest, "at": now})
+                return IngestResult(409, reason="event_id_conflict")
             return IngestResult(200, duplicate=True, reason="duplicate")
         if mapped:
             payload: dict[str, Any] = {"raw_event_id": raw_event_id, "provider": provider.name,

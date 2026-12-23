@@ -1,0 +1,5 @@
+D. Chen (2012), Online Retail II, https://doi.org/10.24432/C5CG6D
+C. Sakar and Y. Kastro (2018), Online Shoppers Purchasing Intention Dataset, https://doi.org/10.24432/C5F88Q
+UCI Machine Learning Repository, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Modified by Nirantar for filtering, aggregation, feature extraction and evaluation.
+PhonePe Pulse, https://github.com/PhonePe/pulse/tree/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c, national totals combined. See pulse-LICENSE.

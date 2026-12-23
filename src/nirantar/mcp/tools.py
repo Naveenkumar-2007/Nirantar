@@ -62,11 +62,15 @@ def contact_request(conn: Connection, ctx: ToolContext, customer_id: str, action
                     message_text: str | None = None, mandatory_kind: str | None = None) -> ActionRequest:
     cust = _customer(conn, ctx.tenant_id, customer_id)
     consents = _consents(cust.consents)
+    hold: bool = conn.execute(text("SELECT EXISTS (SELECT 1 FROM ops.cases WHERE tenant_id=:t AND customer_id=:c "
+                             "AND kind='collections' AND summary->>'contact_hold'='true')"),
+                        {"t": ctx.tenant_id, "c": customer_id}).scalar_one()
     return ActionRequest(
         tenant_id=ctx.tenant_id, action_kind=action_kind, segment=cust.segment, now_utc=ctx.now,
         customer_timezone=cust.timezone, purpose=purpose,
         consents={k: v for k, v in consents.items() if isinstance(v, bool)},   # flags only, never evidence
         opted_out_channels=frozenset(consents.get("opted_out", [])),
+        contact_hold=bool(hold),
         contacts_last_7d=_contacts_7d(conn, ctx.tenant_id, customer_id, ctx.now),
         message_text=message_text, mandatory_kind=mandatory_kind,
     )
@@ -173,17 +177,25 @@ def h_get_profile(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
 
 def h_policy_check(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
     assert isinstance(a, PolicyCheckIn)
+    from nirantar.payments.eligibility import payment_clear
     from nirantar.payments.provider_retry import retry_window_end
 
     with tenant_tx(ctx.tenant_id, ctx.services["engine"]) as c:
         d = evaluate(contact_request(c, ctx, a.customer_id, a.action_kind, a.purpose, a.message_text),
                      ctx.services.get("policy_config", settings.policy_config)(c, ctx.tenant_id))
         racing = retry_window_end(c, ctx.tenant_id, a.debit_id) if a.debit_id else None
+        blocked = bool(a.debit_id and not payment_clear(c, ctx.tenant_id, a.debit_id, a.customer_id))
     outcome, retry_after = d.outcome.value, d.retry_after
     policy_ids, messages = [h.policy_id for h in d.hits], [h.message for h in d.hits]
+    if blocked:
+        outcome, retry_after = "DENY", None
+        policy_ids.append("NIR-GOV-PAYMENT-EVIDENCE-001")
+        messages.append("verify debit ownership, status and payment evidence before collection")
     if racing is not None and ctx.now < racing:
         # the provider is still retrying this charge itself: contacting now could make the customer pay twice
-        outcome, retry_after = "DENY", max(racing, retry_after) if retry_after else racing
+        if not blocked and (outcome == "ALLOW" or retry_after is not None):
+            retry_after = max(racing, retry_after) if retry_after else racing
+        outcome = "DENY"
         policy_ids.append("NIR-GOV-PROVIDER-RETRY-001")
         messages.append(f"the payment provider retries this charge until {racing:%d %b %H:%M} UTC")
     return {"outcome": outcome, "policy_ids": policy_ids, "policy_version": d.policy_version, "messages": messages,
@@ -217,14 +229,21 @@ def h_create_link(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
 
 def h_send_whatsapp(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
     assert isinstance(a, WhatsAppIn)
+    from nirantar.payments.eligibility import payment_clear
+
     with tenant_tx(ctx.tenant_id, ctx.services["engine"]) as c:
         d = _debit(c, ctx.tenant_id, a.debit_id)
+        if d.customer_id != a.customer_id:
+            raise ValueError("debit does not belong to the message recipient")
+        if d.status in {"succeeded", "cancelled"}:
+            raise ValueError("debit is already paid or cancelled")
+        if not payment_clear(c, ctx.tenant_id, a.debit_id, a.customer_id):
+            raise ValueError("payment evidence requires review before contact")
+        cust = _customer(c, ctx.tenant_id, a.customer_id)
     due = Money(d.amount_minor, d.currency)
     mentioned = amounts_in_text(a.text)
     if any(m != due for m in mentioned):
         raise ValueError(f"message mentions {[str(m) for m in mentioned]} but the debit is {due}")
-    with tenant_tx(ctx.tenant_id, ctx.services["engine"]) as c:
-        cust = _customer(c, ctx.tenant_id, a.customer_id)
     link = _URL.search(a.text)
     tpl = OutboundTemplate("whatsapp.recovery", cust.preferred_language or "en",
                            {"name": first_name(cust.display_name), "amount": rupees(due), "plan": "subscription",
@@ -240,8 +259,12 @@ def h_send_whatsapp(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
 
 def h_predebit_notice(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
     assert isinstance(a, DebitRef)
+    from nirantar.payments.eligibility import payment_clear
+
     with tenant_tx(ctx.tenant_id, ctx.services["engine"]) as c:
         d = _debit(c, ctx.tenant_id, a.debit_id)
+        if not payment_clear(c, ctx.tenant_id, a.debit_id):
+            raise ValueError("payment evidence requires review before notice")
         cust = _customer(c, ctx.tenant_id, d.customer_id)
         channel = notice_channel(ctx.services)
         lang = cust.preferred_language or "en"
@@ -370,6 +393,7 @@ def p_acknowledge(c: Connection, ctx: ToolContext, a: BaseModel) -> ActionReques
 class PaymentRequestIn(BaseModel):
     debit_id: str
     occasion: str = Field(default="due", pattern=r"^(due|promise|incident)$")   # due date / promised day / outage
+    send: bool = True        # False: create the link / pay page only (to share or show as a QR); nobody is contacted
 
 
 def h_payment_request(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
@@ -434,11 +458,14 @@ def h_payment_request(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
               "date": f"{d.scheduled_for:%d %b %Y}", "link": url}
     body = tpl.render(**values)
     mid, error = None, None
-    try:
-        mid = ctx.services["comms"].send("whatsapp", d.customer_id, body, ctx.now, tenant_id=ctx.tenant_id,
-                                         template=OutboundTemplate(key, lang, values))
-    except ChannelNotConnected as exc:
-        error = str(exc)[:200]
+    if a.send:
+        with tenant_tx(ctx.tenant_id, engine) as c:
+            assert_not_racing_provider(c, ctx.tenant_id, a.debit_id, ctx.now)
+        try:
+            mid = ctx.services["comms"].send("whatsapp", d.customer_id, body, ctx.now, tenant_id=ctx.tenant_id,
+                                             template=OutboundTemplate(key, lang, values))
+        except ChannelNotConnected as exc:
+            error = str(exc)[:200]
     with tenant_tx(ctx.tenant_id, engine) as c:
         if mid is not None:
             c.execute(text("UPDATE billing.payment_requests SET status='sent', sent_at=:n, channel_message_id=:m "
@@ -451,10 +478,13 @@ def h_payment_request(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
             "message_id": mid, "channel_error": error, "text": body, "template_ref": tpl.ref}
 
 
-def p_payment_request(c: Connection, ctx: ToolContext, a: BaseModel) -> ActionRequest:
+def p_payment_request(c: Connection, ctx: ToolContext, a: BaseModel) -> ActionRequest | None:
     """A bill the customer signed up for is a service message: consent, contact window, opt-out and fatigue apply.
-    On the day the customer themselves promised, the reminder is customer-requested: no fatigue budget."""
+    On the day the customer themselves promised, the reminder is customer-requested: no fatigue budget. Creating the
+    link without sending it contacts nobody, so no contact policy applies (the money checks in the handler still do)."""
     assert isinstance(a, PaymentRequestIn)
+    if not a.send:
+        return None
     d = _debit(c, ctx.tenant_id, a.debit_id)
     req = contact_request(c, ctx, d.customer_id, "send_whatsapp", "service")
     if a.occasion == "promise":
@@ -819,19 +849,32 @@ def _attempt_debit(c: Connection, tenant_id: str, debit_id: str) -> Any:
         {"t": tenant_id, "d": debit_id}).one()
 
 
+def _require_prior_failures(c: Connection, tenant_id: str, a: MandateChargeIn) -> None:
+    if a.attempt > 1 and c.scalar(text(
+            "SELECT count(*) FROM billing.debit_attempts WHERE tenant_id=:t AND debit_id=:d "
+            "AND attempt<:a AND status='failed'"),
+            {"t": tenant_id, "d": a.debit_id, "a": a.attempt}) != a.attempt - 1:
+        raise ValueError("prior mandate attempts must have confirmed failures before retry")
+
+
 def h_mandate_notice(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
     """The mandatory pre-debit notice for a planned retry: the exact amount and the date it will be charged."""
     assert isinstance(a, MandateChargeIn)
     from zoneinfo import ZoneInfo
 
+    from nirantar.payments.eligibility import payment_clear
+
     engine = ctx.services["engine"]
     with tenant_tx(ctx.tenant_id, engine) as c:
         d = _attempt_debit(c, ctx.tenant_id, a.debit_id)
+        if d.collection_method != "mandate" or not payment_clear(c, ctx.tenant_id, a.debit_id, mandate=True):
+            raise ValueError("payment evidence requires review before retry notice")
         att = c.execute(text("SELECT planned_for, status FROM billing.debit_attempts WHERE tenant_id=:t AND "
                              "debit_id=:d AND attempt=:a"), {"t": ctx.tenant_id, "d": a.debit_id, "a": a.attempt}
                         ).one_or_none()
         if att is None or att.status not in ("planned", "notified"):
             raise ValueError("no planned retry for this attempt")
+        _require_prior_failures(c, ctx.tenant_id, a)
         cust = _customer(c, ctx.tenant_id, d.customer_id)
         channel = notice_channel(ctx.services)
         lang = cust.preferred_language or "en"
@@ -867,11 +910,15 @@ def h_mandate_charge(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
     from nirantar.core import crypto
     from nirantar.mandates.retry import MAX_ATTEMPTS
     from nirantar.payments.domain import ProviderRejected
+    from nirantar.payments.eligibility import payment_clear
 
     if a.attempt > MAX_ATTEMPTS:
         raise ValueError(f"attempt {a.attempt} is over the cap of {MAX_ATTEMPTS}")
     engine = ctx.services["engine"]
     with tenant_tx(ctx.tenant_id, engine) as c:
+        # Serialize different attempts on the same bill before reserving a provider charge.
+        c.execute(text("SELECT debit_id FROM billing.debits WHERE tenant_id=:t AND debit_id=:d FOR UPDATE"),
+                  {"t": ctx.tenant_id, "d": a.debit_id}).one()
         d = _attempt_debit(c, ctx.tenant_id, a.debit_id)
         if d.status == "succeeded":
             raise ValueError("debit is already paid")
@@ -899,6 +946,11 @@ def h_mandate_charge(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
             raise ValueError("no planned attempt")
         if att.status in ("charging", "captured", "failed"):
             return {"charged": False, "already": att.status, "provider_payment_id": att.provider_payment_id}
+        if not payment_clear(c, ctx.tenant_id, a.debit_id, mandate=True):
+            raise ValueError("payment evidence requires review before mandate charge")
+        _require_prior_failures(c, ctx.tenant_id, a)
+        if att.status == "cancelled" or att.planned_for > ctx.now:
+            raise ValueError("mandate attempt cancelled or not due")
         if att.notice_sent_at is None or ctx.now - att.notice_sent_at < timedelta(hours=24):
             raise ValueError("the pre-debit notice must reach the customer at least 24 hours before a charge")
         c.execute(text("UPDATE billing.debit_attempts SET status='charging', charged_at=:n, updated_at=:n WHERE "
@@ -1065,7 +1117,7 @@ def h_submit_representment(ctx: ToolContext, a: BaseModel) -> dict[str, Any]:
     if case["status"] == "submitted":
         return {"status": "already_submitted", "provider_ref": case["provider_dispute_id"]}
     provider = ctx.services["provider"]
-    pdf = objectstore.get(case["pack_uri"])
+    pdf = objectstore.get(case["pack_uri"], tenant_id=ctx.tenant_id, expected_sha256=case["pack_sha256"])
     doc_id = provider.upload_document(f"evidence-{case['provider_dispute_id']}.pdf", pdf, "application/pdf")
     result = provider.contest_dispute(case["provider_dispute_id"], summary=case["summary"],
                                       document_ids={"proof_of_service": [doc_id]}, submit=True)
@@ -1310,7 +1362,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("gateway.create_payment_link", "Create a payment link for a debit (amount comes from the debit).",
          PaymentLinkIn, h_create_link, "money"),
     Tool("comms.send_whatsapp", "Send a WhatsApp message about a debit; ₹ amounts must match the debit.",
-         WhatsAppIn, h_send_whatsapp, "write", policy=p_whatsapp),
+         WhatsAppIn, h_send_whatsapp, "write", idempotent=False, policy=p_whatsapp),
     Tool("comms.send_predebit_notice", "Send the mandatory pre-debit notice (deterministic template).", DebitRef,
          h_predebit_notice, "write", policy=p_predebit),
     Tool("content.get_template", "The tenant's approved wording for a message key and language (placeholders "

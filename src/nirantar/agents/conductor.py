@@ -64,6 +64,15 @@ def _log(state: State, step: str, **data: Any) -> list[dict[str, Any]]:
     return [*state.get("trace", []), {"step": step, **data}]
 
 
+def contact_action(state: State) -> str | None:
+    """Only the selected channel's executed dispatch is an exposure. Delivery is measured separately."""
+    tool = {"whatsapp": "comms.send_whatsapp", "voice": "comms.place_call"}.get(state.get("chosen_arm") or "")
+    if not tool or state.get("assigned_arm") == "holdout":
+        return None
+    return next((str(r["action_id"]) for r in state.get("action_results", [])
+                 if r["tool"] == tool and r["status"] == "executed" and r.get("action_id")), None)
+
+
 def build(deps: ConductorDeps) -> Any:
     gw = deps.gateway
 
@@ -147,14 +156,13 @@ def build(deps: ConductorDeps) -> Any:
         return {"action_results": results, "trace": _log(state, "act", results=results)}
 
     def exposure_node(state: State) -> State:
-        executed = [r for r in state.get("action_results", []) if r["status"] == "executed"]
-        if state.get("retry_after") and not executed and state["assigned_arm"] != "holdout":
+        ref = contact_action(state)
+        if state.get("retry_after") and not ref and state["assigned_arm"] != "holdout":
             # Deferred round (every channel closed right now): not a treatment decision, so no exposure.
             # Logging "none" here would count this customer as untreated AND treated after the retry.
             return {"exposure_arm": "deferred", "trace": _log(state, "exposure", arm="deferred",
                                                               retry_after=state["retry_after"])}
-        arm = "holdout" if state["assigned_arm"] == "holdout" else (state.get("chosen_arm") if executed else "none")
-        ref = executed[-1]["action_id"] if executed else None
+        arm = "holdout" if state["assigned_arm"] == "holdout" else (state.get("chosen_arm") if ref else "none")
         r = call(state, "conductor", "experiment.log_exposure",
                  {"customer_id": state["debit"].customer_id, "arm": arm or "none", "action_ref": ref})
         return {"exposure_arm": arm or "none", "trace": _log(state, "exposure", arm=arm, exposure=r.output)}
@@ -173,6 +181,9 @@ def build(deps: ConductorDeps) -> Any:
 
 
 def handle_failure(deps: ConductorDeps, tenant_id: str, case_id: str, debit: FailedDebit) -> State:
+    from nirantar.llm.usage import llm_scope
+
     graph = build(deps)
-    result: State = graph.invoke({"tenant_id": tenant_id, "case_id": case_id, "debit": debit, "trace": []})
+    with llm_scope(deps.gateway.engine, tenant_id):         # this business's AI budget, rate and usage log
+        result: State = graph.invoke({"tenant_id": tenant_id, "case_id": case_id, "debit": debit, "trace": []})
     return result

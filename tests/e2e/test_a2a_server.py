@@ -112,10 +112,57 @@ async def test_agent_card_and_partner_authentication(stack: dict[str, Any]) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["denied", "expired"])
+async def test_unapproved_pause_closes_without_artifacts(stack: dict[str, Any], app_engine: Engine,
+                                                         reason: str) -> None:
+    from a2a.types.a2a_pb2 import CancelTaskRequest, GetTaskRequest, TaskState
+    from a2a.utils.errors import TaskNotCancelableError
+
+    st = stack
+    client, hc = await _client(st, st["partner"]["key"])
+    try:
+        task = await _send(client, {"skill": "subscription.pause", "customer_ref": st["customer_ref"],
+                                    "consent_ref": "consent-2026-10-01-79", "months": 1})
+        assert task.status.state == TaskState.TASK_STATE_WORKING
+        with pytest.raises(TaskNotCancelableError):
+            await client.cancel_task(CancelTaskRequest(id=task.id))
+        with tenant_tx(st["demo"]["tenant_id"], app_engine) as c:
+            approval = c.scalar(text("SELECT x.approval_id FROM ops.actions x JOIN ops.a2a_tasks t "
+                                     "ON t.tenant_id=x.tenant_id AND t.action_id=x.action_id WHERE t.task_id=:id"),
+                                {"id": task.id})
+            assert approval
+            if reason == "expired":
+                c.execute(text("UPDATE ops.approvals SET expires_at=now()-interval '1 second' WHERE approval_id=:id"),
+                          {"id": approval})
+        if reason == "denied":
+            approver = {"Authorization": f"Bearer {st['demo']['api_keys']['finance_approver']}"}
+            response = st["api"].post(f"/v1/approvals/{approval}/decide", json={"grant": False}, headers=approver)
+            assert response.status_code == 200
+        done = await client.get_task(GetTaskRequest(id=task.id))
+        assert done.status.state == TaskState.TASK_STATE_FAILED and not done.artifacts
+        assert reason in done.status.message.parts[0].text
+        for state in ("pending", reason):
+            items = st["api"].get(f"/v1/approvals?status={state}", headers=st["owner"]).json()["items"]
+            matches = [x["status"] for x in items if x["approval_id"] == approval]
+            assert matches == ([] if state == "pending" else [reason])
+    finally:
+        await client.close()
+        await hc.aclose()
+
+
+@pytest.mark.asyncio
 async def test_status_pause_with_merchant_approval_and_isolation(stack: dict[str, Any], app_engine: Engine) -> None:
     from a2a.types.a2a_pb2 import GetTaskRequest, TaskState
 
+    from nirantar.a2a.server import NirantarExecutor, PostgresTaskStore
+    from nirantar.security.rbac import Principal
+
     st = stack
+    tenant = st["demo"]["tenant_id"]
+    partner = Principal(tenant, st["partner"]["principal_id"], "service", ("a2a_partner",))
+    other = Principal(tenant, st["other"]["principal_id"], "service", ("a2a_partner",))
+    executor = NirantarExecutor(app_engine, None)
+    store = PostgresTaskStore(app_engine)
     client, hc = await _client(st, st["partner"]["key"])
     try:
         status = await _send(client, {"skill": "subscription.status", "customer_ref": st["customer_ref"],
@@ -130,6 +177,16 @@ async def test_status_pause_with_merchant_approval_and_isolation(stack: dict[str
                                      "consent_ref": "consent-2026-10-01-78", "months": 2})
         assert pause.status.state == TaskState.TASK_STATE_WORKING              # waiting for the merchant
         assert (await client.get_task(GetTaskRequest(id=pause.id))).status.state == TaskState.TASK_STATE_WORKING
+        with tenant_tx(tenant, app_engine) as c:
+            action_id = c.execute(text("SELECT action_id FROM ops.a2a_tasks WHERE task_id=:id"),
+                                  {"id": pause.id}).scalar_one()
+        assert action_id
+        executor._link_action(partner, pause.id, "subscription.pause", action_id)
+        for actor, task_id, skill in [(other, pause.id, "subscription.pause"),
+                                      (partner, status.id, "subscription.pause"),
+                                      (partner, pause.id, "subscription.status")]:
+            with pytest.raises(PermissionError):
+                executor._link_action(actor, task_id, skill, action_id)
     finally:
         await client.close()
         await hc.aclose()
@@ -145,6 +202,10 @@ async def test_status_pause_with_merchant_approval_and_isolation(stack: dict[str
     try:
         done = await client.get_task(GetTaskRequest(id=pause.id))
         assert done.status.state == TaskState.TASK_STATE_COMPLETED
+        store._save(pause, partner)  # A delayed SDK write cannot reopen a resolved approval.
+        again = await client.get_task(GetTaskRequest(id=pause.id))
+        assert again.status.state == TaskState.TASK_STATE_COMPLETED
+        assert len(again.artifacts) == len(done.artifacts) == 1
     finally:
         await client.close()
         await hc.aclose()

@@ -11,12 +11,36 @@ import pyarrow as pa
 import pytest
 
 from nirantar.data import gold, silver
-from nirantar.data.bronze import _windows
+from nirantar.data.bronze import _land, _windows
 from nirantar.data.contracts import ContractError, enforce
 from nirantar.data.pii import redact
 
 NOW = datetime(2026, 9, 29, tzinfo=UTC)
 T = "ten_01TESTDATAPLATFORM000000A"
+
+
+def test_zero_window_fails_instead_of_looping() -> None:
+    with pytest.raises(ValueError):
+        next(_windows(NOW, NOW + timedelta(days=1), timedelta(0)))
+
+
+def test_provider_rows_land_in_bounded_batches() -> None:
+    sizes = []
+
+    class Lake:
+        def append(self, table, tenant, data):
+            assert tenant == T
+            sizes.append(data.num_rows)
+            return data.num_rows
+
+    def stream():
+        for i in range(2001):
+            if i == 2000:
+                assert sizes == [2000]
+            yield {"id": str(i)}
+
+    assert _land(Lake(), T, "test", "invoices", stream(), "run", NOW) == 2001
+    assert sizes == [2000, 1]
 
 
 class MemLake:

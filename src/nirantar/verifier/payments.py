@@ -39,8 +39,11 @@ def verify_capture(provider: PaymentProvider, provider_payment_id: str, expected
     try:
         p = provider.fetch_payment(provider_payment_id)
     except ProviderError as exc:
-        return Verification(False, f"provider_unreachable: {exc}", provider_payment_id, None, None, None)
+        return Verification(False, "provider_unreachable" if exc.retryable else "provider_rejected",
+                            provider_payment_id, None, None, None)
     evidence = sha256_hex({"id": p.provider_payment_id, "status": p.status.value, "amount": p.amount})
+    if p.provider_payment_id != provider_payment_id or p.provider != provider.name:
+        return Verification(False, "identity_mismatch", provider_payment_id, p.status.value, p.amount.minor, evidence)
     if p.status not in (PaymentStatus.CAPTURED, PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED):
         return Verification(False, f"status_{p.status.value}", p.provider_payment_id, p.status.value,
                             p.amount.minor, evidence)

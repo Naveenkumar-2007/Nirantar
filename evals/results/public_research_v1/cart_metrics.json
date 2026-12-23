@@ -1,0 +1,44 @@
+{
+  "source": "https://www.kaggle.com/datasets/mkechinov/ecommerce-events-history-in-cosmetics-shop",
+  "provider": "https://rees46.com/en/datasets",
+  "sha256": "2ff4afaf3e18e072dac566245c57613a42ddd1927b4fbc36e82da40a961d144e",
+  "source_class": "public_research",
+  "production_eligible": false,
+  "merchant_evidence": false,
+  "target": "same item purchased after 30 minutes and within 24 hours of first observed add",
+  "algorithm": "logistic_regression",
+  "events": {
+    "cart": 1232385,
+    "purchase": 245624,
+    "remove_from_cart": 762110,
+    "view": 1862164
+  },
+  "first_carts": 133818,
+  "cohort": {
+    "train": 93665,
+    "test": 15965,
+    "removed": 11535,
+    "already_purchased": 8371,
+    "incomplete": 2161,
+    "embargo": 2121
+  },
+  "features": [
+    "adds",
+    "views",
+    "products",
+    "hour_utc"
+  ],
+  "train_rows": 93665,
+  "test_rows": 15965,
+  "test_positive": 1402,
+  "training_prevalence": 0.04233171408743928,
+  "baseline_brier": 0.08217417719320362,
+  "metrics": {
+    "auc": 0.7029298547713839,
+    "pr_auc": 0.17513230097332966,
+    "brier": 0.08067955045735846,
+    "ece": 0.039631465284098104,
+    "base_rate": 0.08781709990604447
+  },
+  "beats_prior_brier": true
+}

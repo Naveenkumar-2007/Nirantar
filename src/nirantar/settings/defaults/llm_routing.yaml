@@ -1,15 +1,29 @@
 # LLM routing: tier → ordered chain of (provider, model). Model ids verified in docs/integrations (ADR-0005).
 # Override per deployment with NIRANTAR_LLM_ROUTING=/path/to/file.yaml.
-version: "2026-09-29.1"
+version: "2026-10-22.1"
 routes:
+  voice:
+    - [sarvam, sarvam-105b-conversations]
+  # 2026-10-22: llama-3.1-8b-instant and llama-3.3-70b-versatile were retired by Groq (404); verify with
+  # `python -m nirantar.admin check-llm` whenever a provider changes its catalogue.
   fast:
     - [groq, openai/gpt-oss-20b]
-    - [groq, llama-3.1-8b-instant]
+    - [groq, qwen/qwen3.8-27b]
+    - [groq, openai/gpt-oss-120b]
   mid:
     - [groq, openai/gpt-oss-120b]
-    - [groq, llama-3.3-70b-versatile]
+    - [groq, qwen/qwen3.8-27b]
   strong:
     - [groq, openai/gpt-oss-120b]
+    - [groq, qwen/qwen3.8-27b]
   indic:
     - [sarvam, sarvam-105b-conversations]
     - [groq, openai/gpt-oss-120b]
+    - [groq, qwen/qwen3.8-27b]
+# Estimated USD per 1M tokens [input, output], for per-business cost tracking and budgets (ADR-0033). Estimates:
+# check the provider's pricing page when a model or price changes. A model missing here is costed at `default`.
+prices_usd_per_mtok:
+  openai/gpt-oss-20b: [0.10, 0.50]
+  openai/gpt-oss-120b: [0.15, 0.75]
+  qwen/qwen3.8-27b: [0.30, 0.60]
+  default: [1.00, 3.00]                     # unknown model: assume expensive, never free

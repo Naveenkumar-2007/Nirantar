@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -200,6 +201,21 @@ class RazorpayProvider:
         return self.to_payment(self._http.request("GET", f"{self._base}/payments/{provider_payment_id}",
                                                   idempotent=True))
 
+    def settlement_report(self, year: int, month: int) -> Iterator[dict[str, Any]]:
+        """Read the provider's monthly settlement reconciliation report."""
+        if not 2000 <= year <= 9999 or not 1 <= month <= 12:
+            raise ValueError("invalid settlement year or month")
+        skip = 0
+        while True:
+            page = self._http.request("GET", f"{self._base}/settlements/recon/combined", idempotent=True,
+                                      params={"year": year, "month": month, "count": 100, "skip": skip})
+            items = page["items"]
+            for item in items:
+                yield dict(item)
+            if len(items) < 100:
+                return
+            skip += len(items)
+
     def list_payments(self, since: datetime, until: datetime) -> Iterator[ProviderPayment]:
         skip = 0
         while True:
@@ -263,12 +279,15 @@ class RazorpayProvider:
         return LinkStatus(str(link["id"]), str(link.get("status", "created")), payments)
 
     def _find_link(self, reference_id: str) -> Mapping[str, Any] | None:
-        # Filtering by reference_id on the list endpoint is UNVERIFIED; we filter client-side as a fallback.
-        page = self._http.request("GET", f"{self._base}/payment_links", idempotent=True,
-                                  params={"reference_id": reference_id})
-        for link in page.get("payment_links", page.get("items", [])):
-            if link.get("reference_id") == reference_id:
-                return dict(link)
+        # A duplicate POST can be rejected before the link is visible on the list endpoint.
+        for delay in (0.0, 0.5, 1.0, 2.0, 4.0):
+            if delay:
+                self._http.sleep(delay)
+            page = self._http.request("GET", f"{self._base}/payment_links", idempotent=True,
+                                      params={"reference_id": reference_id})
+            for link in page.get("payment_links", page.get("items", [])):
+                if link.get("reference_id") == reference_id:
+                    return dict(link)
         return None
 
     def create_payment_link(self, request: LinkRequest) -> PaymentLink:
@@ -298,10 +317,15 @@ class RazorpayProvider:
                 raise
             link = existing
         except ProviderRejected as exc:
-            existing = self._find_link(request.reference_id) if "reference" in str(exc).lower() else None
+            message = str(exc).lower()
+            if "reference" not in message or not any(word in message for word in ("already", "duplicate")):
+                raise
+            existing = self._find_link(request.reference_id)
             if existing is None:
                 raise
             link = existing
+        if int(link["amount"]) != request.amount.minor or link.get("currency", "INR") != request.amount.currency:
+            raise ProviderRejected("payment link amount or currency differs from the requested obligation")
         return PaymentLink("razorpay", link["id"], link["short_url"], Money(int(link["amount"])),
                            link.get("status", "created"), request.reference_id)
 
@@ -392,6 +416,17 @@ class RazorpayProvider:
             "POST", f"{self._base}/subscriptions/{provider_subscription_id}/resume",
             idempotent=False, json={"resume_at": "now"}))
 
+    def fetch_refund(self, refund_id: str) -> Refund:
+        if not re.fullmatch(r"rfnd_[a-zA-Z0-9]+", refund_id):
+            raise ProviderRejected("invalid refund identifier")
+        r = self._http.request("GET", f"{self._base}/refunds/{refund_id}", idempotent=True)
+        if (r.get("id") != refund_id or not re.fullmatch(r"pay_[a-zA-Z0-9]+", str(r.get("payment_id")))
+                or type(r.get("amount")) is not int or r["amount"] <= 0
+                or not re.fullmatch("[A-Z]{3}", str(r.get("currency")))
+                or r.get("status") not in ("pending", "processed", "failed")):
+            raise ProviderRejected("invalid refund response")
+        return Refund(self.name, refund_id, r["payment_id"], Money(r["amount"], r["currency"]), r["status"])
+
     def create_refund(self, provider_payment_id: str, amount: Money, idempotency_key: str) -> Refund:
         if not amount.is_positive:
             raise ProviderRejected("refund amount must be positive")
@@ -421,6 +456,8 @@ def verify_razorpay_signature(headers: Mapping[str, str], raw_body: bytes, secre
 def parse_razorpay_webhook(headers: Mapping[str, str], raw_body: bytes, *, provider: str) -> NormalizedWebhook:
     h = lower_headers(headers)
     body = json.loads(raw_body)
+    if not isinstance(body, dict) or not isinstance(body.get("payload", {}), dict):
+        raise ProviderError("invalid webhook envelope", code="invalid_event")
     provider_type = str(body.get("event", ""))
     payload = body.get("payload", {})
     entities = {k: v.get("entity", v) for k, v in payload.items() if isinstance(v, dict)}
@@ -428,6 +465,8 @@ def parse_razorpay_webhook(headers: Mapping[str, str], raw_body: bytes, *, provi
     if event_type is None:
         raise ProviderError(f"unmapped razorpay event {provider_type!r}", code="unmapped_event")
     payment = entities.get("payment", {})
+    if not isinstance(payment, dict):
+        raise ProviderError("invalid webhook payment", code="invalid_event")
     # A UPI/emandate registration can surface as a failed "dummy" payment: that is success.
     if provider_type == "payment.failed" and payment.get("error_reason") == "upi_dummy_payment":
         event_type = "mandate.registration_succeeded"

@@ -17,7 +17,7 @@ async function noSeriousA11y(page: Page) {
 
 test("landing page explains the product and links into it", async ({ page }) => {
   await page.goto("/welcome");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Recover the revenue");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Meet the AI workforce");
   await expect(page.getByRole("link", { name: /open the console/i }).first()).toBeVisible();
   await noHorizontalScroll(page);
   await noSeriousA11y(page);

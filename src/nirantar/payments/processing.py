@@ -11,6 +11,7 @@ Rules:
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,14 +19,23 @@ from typing import Any
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import Connection
 
+from nirantar.audit.chain import AuditChain
 from nirantar.contracts.events import make_event
 from nirantar.core.clock import Clock, SystemClock
 from nirantar.core.ids import new_id
 from nirantar.core.money import Money
 from nirantar.db.session import tenant_tx
-from nirantar.db.stores import Outbox
+from nirantar.db.stores import Outbox, SqlAuditStore
 from nirantar.mandates import service as mandates
-from nirantar.payments.domain import PaymentProvider, PaymentStatus, ProviderPayment, ProviderUnavailable
+from nirantar.payments.domain import (
+    PaymentProvider,
+    PaymentStatus,
+    ProviderError,
+    ProviderPayment,
+    ProviderRejected,
+    ProviderUnavailable,
+    Refund,
+)
 from nirantar.payments.repository import upsert_payment
 from nirantar.verifier.payments import settle_offer_verified, settle_verified, verify_capture
 
@@ -111,6 +121,20 @@ def apply_dispute(conn: Connection, tenant_id: str, provider: PaymentProvider, p
     if fetch is None:
         raise ProviderUnavailable(f"{provider.name}: dispute API not supported by this adapter")
     d = fetch(provider_dispute_id)
+    if d.provider != provider.name or d.provider_dispute_id != provider_dispute_id or not d.amount.is_positive:
+        raise ProviderRejected("dispute identity mismatch")
+    conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                 {"key": f"dispute:{tenant_id}:{provider.name}:{provider_dispute_id}"})
+    prior = conn.execute(text("SELECT provider_payment_id,amount_minor,currency,status FROM billing.disputes "
+                              "WHERE tenant_id=:t AND provider=:p AND provider_dispute_id=:id FOR UPDATE"),
+                         {"t": tenant_id, "p": provider.name, "id": provider_dispute_id}).first()
+    if prior:
+        if tuple(prior[:3]) != (d.provider_payment_id, d.amount.minor, d.amount.currency):
+            raise ProviderRejected("dispute terms changed")
+        if prior.status in ("won", "lost", "accepted"):
+            if d.status in ("won", "lost", "accepted") and prior.status != d.status:
+                raise ProviderRejected("conflicting dispute outcome")
+            return ProcessOutcome("processed", detail="duplicate_or_stale_dispute")
     row0 = conn.execute(text("SELECT debit_id FROM billing.payments WHERE tenant_id=:t AND provider=:p AND "
                              "provider_payment_id=:pp"),
                         {"t": tenant_id, "p": d.provider, "pp": d.provider_payment_id}).one_or_none()
@@ -121,6 +145,11 @@ def apply_dispute(conn: Connection, tenant_id: str, provider: PaymentProvider, p
                                  raw_event_id, clock).debit_id
     else:
         debit_id = row0.debit_id
+    local = conn.execute(text("SELECT amount_minor,currency FROM billing.payments WHERE tenant_id=:t "
+                              "AND provider=:p AND provider_payment_id=:pp"),
+                         {"t": tenant_id, "p": provider.name, "pp": d.provider_payment_id}).first()
+    if not local or local.amount_minor < d.amount.minor or local.currency != d.amount.currency:
+        raise ProviderRejected("dispute payment mismatch")
     row = conn.execute(text(
         "INSERT INTO billing.disputes (tenant_id, dispute_id, provider, provider_dispute_id, provider_payment_id, "
         "debit_id, amount_minor, currency, reason_code, status, respond_by) VALUES (:t, :id, :p, :pd, :pp, :d, :a, "
@@ -197,7 +226,7 @@ def apply_payment(conn: Connection, tenant_id: str, provider: PaymentProvider, p
                                         "AND provider_customer_ref=:c ORDER BY created_at LIMIT 1"),
                                    {"t": tenant_id, "p": p.provider, "c": p.customer_ref}).scalar_one_or_none()
     status, changed = upsert_payment(conn, tenant_id, p, debit_id=debit_id, customer_id=customer_id,
-                                     raw_event_id=raw_event_id)
+                                     raw_event_id=raw_event_id, observed_at=now)
     if status in (PaymentStatus.CAPTURED, PaymentStatus.AUTHORIZED, PaymentStatus.FAILED):
         mandates.discover_from_payment(conn, tenant_id, provider, p, customer_id, now, raw_event_id, clock)
     if not changed:
@@ -216,6 +245,10 @@ def apply_payment(conn: Connection, tenant_id: str, provider: PaymentProvider, p
     if status == PaymentStatus.CAPTURED:
         verification = verify_capture(provider, p.provider_payment_id,
                                       Money(due_minor) if due_minor is not None else p.amount)
+        if verification.reason == "provider_unreachable":
+            raise ProviderUnavailable("capture verification unavailable")
+        if verification.reason in ("identity_mismatch", "provider_rejected"):
+            raise ProviderRejected("capture verification needs review")
         payload = {**base, "verified": verification.verified, "verification_reason": verification.reason,
                    "evidence_hash": verification.evidence_hash}
         if verification.verified and offer is not None:
@@ -224,9 +257,14 @@ def apply_payment(conn: Connection, tenant_id: str, provider: PaymentProvider, p
             conn.execute(text("UPDATE billing.offers SET status='redeemed', redeemed_payment_id=:pp WHERE "
                               "tenant_id=:t AND offer_id=:o AND status IN ('created','sent')"),
                          {"pp": p.provider_payment_id, "t": tenant_id, "o": offer[0]})
-        prior: str | None = conn.execute(text(
-            "SELECT provider_payment_id FROM billing.debits WHERE tenant_id=:t AND debit_id=:d AND "
-            "status='succeeded'"), {"t": tenant_id, "d": debit_id}).scalar_one_or_none() if debit_id else None
+        # Serialize verified captures for this obligation so concurrent payments cannot both clear it.
+        prior: str | None = None
+        if verification.verified and debit_id:
+            debit = conn.execute(text(
+                "SELECT status, provider_payment_id FROM billing.debits WHERE tenant_id=:t AND debit_id=:d "
+                "FOR UPDATE"), {"t": tenant_id, "d": debit_id}).one()
+            if debit.status == "succeeded":
+                prior = debit.provider_payment_id
         if verification.verified and debit_id and prior and prior != p.provider_payment_id:
             # paid twice (e.g. a link AND the provider's own retry): never kept silently (ADR-0031)
             from nirantar.payments.provider_retry import book_overpayment
@@ -268,12 +306,71 @@ def apply_payment(conn: Connection, tenant_id: str, provider: PaymentProvider, p
     return ProcessOutcome("processed", f"payment.{status.value}", debit_id)
 
 
+def observe_refund(c: Connection, tenant: str, provider: PaymentProvider, entity: dict[str, Any],
+                   now: datetime, raw_id: str, clock: Clock | None) -> ProcessOutcome:
+    """A webhook prompts a provider read. Never initiate a refund or book a payout from the notification."""
+    fetch = getattr(provider, "fetch_refund", None)
+    if not fetch or not entity.get("id"):
+        raise ProviderRejected("missing refund reference or adapter")
+    refund: Refund = fetch(str(entity["id"]))
+    if (refund.provider != provider.name or refund.refund_id != entity["id"]
+            or refund.status not in ("processed", "pending", "failed") or not refund.amount.is_positive
+            or entity.get("payment_id", refund.provider_payment_id) != refund.provider_payment_id):
+        raise ProviderRejected("inconsistent refund response")
+    args = {"t": tenant, "p": provider.name, "r": refund.refund_id, "pp": refund.provider_payment_id,
+            "a": refund.amount.minor, "cur": refund.amount.currency, "s": refund.status, "id": raw_id, "n": now}
+    c.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+              {"key": f"refund:{tenant}:{provider.name}:{refund.refund_id}"})
+    previous = c.execute(text("SELECT provider_payment_id,amount_minor,currency,status "
+                              "FROM billing.refund_observations "
+                              "WHERE tenant_id=:t AND provider=:p AND refund_id=:r"), args).all()
+    for row in previous:
+        if tuple(row[:3]) != (args["pp"], args["a"], args["cur"]):
+            raise ProviderRejected("refund identity changed")
+        if row.status == refund.status or (row.status != "pending" and refund.status == "pending"):
+            return ProcessOutcome("processed", detail="duplicate_or_stale_refund")
+        if row.status != "pending":
+            raise ProviderRejected("conflicting terminal refund status")
+    payment = provider.fetch_payment(refund.provider_payment_id)
+    if (payment.provider != provider.name or payment.provider_payment_id != refund.provider_payment_id
+            or payment.amount.currency != refund.amount.currency or payment.amount.minor < refund.amount.minor):
+        raise ProviderRejected("refund payment mismatch")
+    local = c.execute(text("SELECT debit_id,amount_minor,currency FROM billing.payments "
+                           "WHERE tenant_id=:t AND provider=:p AND provider_payment_id=:pp FOR UPDATE"), args).first()
+    if local and (local.amount_minor != payment.amount.minor or local.currency != payment.amount.currency):
+        raise ProviderRejected("local payment mismatch")
+    if local and refund.status == "processed":
+        if payment.status not in (PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED):
+            raise ProviderUnavailable("refund not reflected on payment yet")
+        total: Any = c.execute(text("SELECT coalesce(sum(amount_minor),0) FROM billing.refund_observations "
+                               "WHERE tenant_id=:t AND provider=:p AND provider_payment_id=:pp "
+                               "AND status='processed'"), args).scalar_one()
+        if int(total) + refund.amount.minor > local.amount_minor:
+            raise ProviderRejected("aggregate refund exceeds payment")
+        c.execute(text("UPDATE billing.payments SET status=:status, updated_at=now() WHERE tenant_id=:t "
+                       "AND provider=:p AND provider_payment_id=:pp AND status IN ('captured','partially_refunded')"),
+                  {**args, "status": payment.status.value})
+    c.execute(text("INSERT INTO billing.refund_observations (tenant_id,provider,refund_id,provider_payment_id,"
+                   "amount_minor,currency,status,raw_event_id,observed_at) "
+                   "VALUES (:t,:p,:r,:pp,:a,:cur,:s,:id,:n)"), args)
+    event = "payment.refund_" + ("created" if refund.status == "pending" else refund.status)
+    payload = {"provider": provider.name, "refund_id": refund.refund_id, "payment_id": refund.provider_payment_id,
+               "amount_minor": refund.amount.minor, "currency": refund.amount.currency, "raw_event_id": raw_id,
+               "local_payment_found": local is not None}
+    AuditChain(SqlAuditStore(c), clock).append(tenant, "system:payments", event, payload)
+    Outbox(c).add(make_event(event_type=event, version=1, tenant_id=tenant, subject_id=refund.provider_payment_id,
+                             payload=payload, source="payments/processing", occurred_at=now,
+                             causation_id=raw_id, clock=clock))
+    return ProcessOutcome("processed", event, local.debit_id if local else None)
+
+
 def process_raw_event(engine: Engine, provider: PaymentProvider, tenant_id: str, raw_event_id: str,
                       clock: Clock | None = None) -> ProcessOutcome:
     now = (clock or SystemClock()).now()
     with tenant_tx(tenant_id, engine) as c:
         row = c.execute(
-            text("SELECT status, attempts, body FROM ingest.provider_events WHERE tenant_id=:t AND raw_event_id=:r "
+            text("SELECT status, attempts, body, body_sha256, provider, signature_valid FROM ingest.provider_events "
+                 "WHERE tenant_id=:t AND raw_event_id=:r "
                  "FOR UPDATE"),
             {"t": tenant_id, "r": raw_event_id},
         ).one_or_none()
@@ -281,13 +378,26 @@ def process_raw_event(engine: Engine, provider: PaymentProvider, tenant_id: str,
             return ProcessOutcome("skipped", detail="not_found")
         if row.status in ("processed", "dead", "rejected"):
             return ProcessOutcome("skipped", detail=f"already_{row.status}")
-        normalized = provider.parse_webhook({}, bytes(row.body))
+        if row.provider != provider.name or not row.signature_valid:
+            raise ProviderRejected("webhook origin cannot be verified")
+        changes = c.begin_nested()
         try:
+            body = bytes(row.body)
+            if hashlib.sha256(body).hexdigest() != row.body_sha256:
+                raise ProviderRejected("stored webhook digest mismatch")
+            try:
+                normalized = provider.parse_webhook({}, body)
+            except (ValueError, TypeError, KeyError, OverflowError, OSError, RecursionError) as exc:
+                raise ProviderRejected("invalid stored webhook") from exc
             payment_entity = normalized.entities.get("payment")
             dispute_entity = normalized.entities.get("dispute")
             token_entity = normalized.entities.get("token")
             mapper = getattr(provider, "mandate_from_webhook", None)
-            if (normalized.event_type.startswith("mandate.") and isinstance(token_entity, dict)
+            if normalized.event_type in ("payment.refund_created", "payment.refund_processed", "payment.refund_failed"):
+                with c.begin_nested():
+                    outcome = observe_refund(c, tenant_id, provider, normalized.entities.get("refund") or {},
+                                             now, raw_event_id, clock)
+            elif (normalized.event_type.startswith("mandate.") and isinstance(token_entity, dict)
                     and "id" in token_entity and mapper is not None):
                 result = mandates.apply_token_event(c, tenant_id, provider, mapper(token_entity), now, raw_event_id,
                                                     clock)
@@ -298,6 +408,8 @@ def process_raw_event(engine: Engine, provider: PaymentProvider, tenant_id: str,
                 outcome = apply_dispute(c, tenant_id, provider, str(dispute_entity["id"]), now, raw_event_id, clock)
             elif isinstance(payment_entity, dict) and "id" in payment_entity:
                 fresh = provider.fetch_payment(str(payment_entity["id"]))  # provider truth, not the body
+                if fresh.provider != provider.name or fresh.provider_payment_id != payment_entity["id"]:
+                    raise ProviderRejected("webhook payment identity mismatch")
                 outcome = apply_payment(c, tenant_id, provider, fresh, now, raw_event_id, clock)
             else:
                 extra: dict[str, Any] = {}
@@ -314,17 +426,19 @@ def process_raw_event(engine: Engine, provider: PaymentProvider, tenant_id: str,
                                          source="payments/processing", occurred_at=now,
                                          causation_id=raw_event_id, clock=clock))
                 outcome = ProcessOutcome("processed", normalized.event_type)
-        except ProviderUnavailable as exc:
+        except ProviderError as exc:
+            changes.rollback()
             attempts = row.attempts + 1
-            status = "dead" if attempts >= MAX_ATTEMPTS else "received"
+            status = "dead" if not exc.retryable or attempts >= MAX_ATTEMPTS else "received"
             c.execute(
                 text("UPDATE ingest.provider_events SET attempts=:a, status=:s, last_error=:e "
                      "WHERE tenant_id=:t AND raw_event_id=:r"),
-                {"a": attempts, "s": status, "e": str(exc)[:500], "t": tenant_id, "r": raw_event_id},
+                {"a": attempts, "s": status, "e": type(exc).__name__, "t": tenant_id, "r": raw_event_id},
             )
-            return ProcessOutcome("dead" if status == "dead" else "retry", detail=str(exc))
+            return ProcessOutcome("dead" if status == "dead" else "retry", detail=type(exc).__name__)
+        changes.commit()
         c.execute(
-            text("UPDATE ingest.provider_events SET status='processed', attempts=attempts+1 "
+            text("UPDATE ingest.provider_events SET status='processed', attempts=attempts+1, last_error=NULL "
                  "WHERE tenant_id=:t AND raw_event_id=:r"),
             {"t": tenant_id, "r": raw_event_id},
         )

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import statistics
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -72,6 +73,11 @@ def run() -> dict[str, Any]:
 
 
 def main() -> None:
+    from nirantar.core.dotenv import load_dotenv
+
+    load_dotenv()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     report = run()
     out = Path(__file__).resolve().parents[3] / "evals" / "results" / "voice_latest.json"
     out.parent.mkdir(parents=True, exist_ok=True)

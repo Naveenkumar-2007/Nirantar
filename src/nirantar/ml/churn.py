@@ -116,9 +116,11 @@ def build_m6_training_set(lake: Lake, tenant_id: str, *, now: datetime, source: 
     m = snaps.drop(columns=["label"]).merge(lc[["entity_id", "status", "churn_at"]], on="entity_id", how="inner")
     churned = m.status == "churned"
     in_window = churned & (m.churn_at > m.as_of) & (m.churn_at <= m.as_of + HORIZON)
-    observable = (churned & (m.churn_at <= m.as_of + HORIZON)) | (m.as_of + HORIZON <= pd.Timestamp(now))
+    observable = (in_window & (m.churn_at <= now)) | (m.as_of + HORIZON <= pd.Timestamp(now))
     keep = observable & ~(churned & (m.churn_at <= m.as_of))            # never predict after the churn happened
-    df = m[keep].assign(label=in_window[keep], feature_set=FEATURE_SET_ID, source=source)
+    # Use the same observation period for both classes in model evaluation.
+    df = m[keep].assign(label=in_window[keep], feature_set=FEATURE_SET_ID, source=source,
+                        label_known_at=m.as_of[keep] + HORIZON)
     df = _with_tenure(lake, tenant_id, df.drop(columns=["status", "churn_at"]).reset_index(drop=True))
     _write(lake, M6_TABLE, tenant_id, df)
     return df.sort_values("as_of").reset_index(drop=True)
@@ -129,9 +131,11 @@ def build_m13_training_set(lake: Lake, tenant_id: str, *, now: datetime, source:
     lc = lake.read(LIFECYCLE, tenant_id)
     if snaps.empty or lc.empty:
         return pd.DataFrame()
-    churned = lc[(lc.status == "churned") & lc.churn_type.isin(["involuntary", "voluntary"])]
-    last = snaps.sort_values("as_of").groupby("entity_id").tail(1)       # snapshot before the last cycle
-    m = last.drop(columns=["label"]).merge(churned[["entity_id", "churn_type"]], on="entity_id", how="inner")
+    churned = lc[(lc.status == "churned") & lc.churn_type.isin(["involuntary", "voluntary"]) & (lc.churn_at <= now)]
+    m = snaps.drop(columns=["label"]).merge(churned[["entity_id", "churn_type", "churn_at"]],
+                                            on="entity_id", how="inner")
+    m = m[m.as_of < m.churn_at].sort_values("as_of").groupby("entity_id").tail(1)
+    m = m.rename(columns={"churn_at": "label_known_at"})
     df = m.assign(label=m.churn_type == "involuntary", feature_set=FEATURE_SET_ID, source=source)
     df = _with_tenure(lake, tenant_id, df.drop(columns=["churn_type"]).reset_index(drop=True))
     _write(lake, M13_TABLE, tenant_id, df)

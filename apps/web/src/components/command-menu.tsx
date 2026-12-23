@@ -16,7 +16,7 @@ function leave(path: string) {
 
 /** ⌘K / Ctrl+K: jump to any page or run a common action from the keyboard. Navigation only — every action that
  * changes data still goes through its page's confirmation. */
-export function CommandMenu() {
+export function CommandMenu({ platform = false }: { platform?: boolean }) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const { setTheme } = useTheme();
@@ -52,7 +52,7 @@ export function CommandMenu() {
           <CommandEmpty>Nothing matches.</CommandEmpty>
           {NAV.map((group) => (
             <CommandGroup key={group.label} heading={group.label}>
-              {group.items.map(({ href, label, icon: Icon }) => (
+              {group.items.filter(({ href }) => platform || href !== "/platform").map(({ href, label, icon: Icon }) => (
                 <CommandItem key={href} value={`${group.label} ${label}`} onSelect={() => go(href)}>
                   <Icon className="size-4" />
                   {label}

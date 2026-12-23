@@ -131,13 +131,30 @@ class Traffic:
 
 @pytest.mark.asyncio
 async def test_services_soak(app_engine: Engine) -> None:
+    if (app_engine.url.database != "nirantar_soak_test"
+            or os.environ.get("NIRANTAR_KAFKA_TOPIC_PREFIX") != "nirantar_soak_test_v2"):
+        pytest.fail("Soak requires the dedicated test database and broker namespace")
+    # One outbox cannot be drained by drills with different broker namespaces.
+    with app_engine.begin() as lock:
+        assert lock.scalar(text("SELECT pg_try_advisory_xact_lock(hashtext('nirantar:services-soak'))")), (
+            "another soak drill is already running on this database")
+        await _exercise_services(app_engine)
+
+
+async def _exercise_services(app_engine: Engine) -> None:
     from temporalio.client import Client
 
     try:
         client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
     except Exception:
+        if os.environ.get("NIRANTAR_REQUIRE_SERVICES") == "1":
+            pytest.fail("Temporal server not reachable")
         pytest.skip("Temporal server not reachable")
     from nirantar.events.relay import KafkaProducer, relay_engine
+
+    relay_eng = relay_engine()
+    for field in ("host", "port", "database"):
+        assert getattr(relay_eng.url, field) == getattr(app_engine.url, field)
 
     random.seed(26)
     mock = MockProvider(webhook_secret="whsec_soak")
@@ -147,7 +164,7 @@ async def test_services_soak(app_engine: Engine) -> None:
     bridge = EventBridge(app_engine, client, resolver, task_queue=queue)
     runner = BridgeRunner(bridge, MemorySeen(), only_tenants=frozenset(tenants))
     deps = WorkerDeps(app_engine, resolver, MockCommsSink())
-    relay_eng, producer = relay_engine(), KafkaProducer()
+    producer = KafkaProducer()
     svc.stats = {"bridge": bridge.stats, "relay": {}}
 
     async def run_worker(c: Component) -> None:
@@ -179,9 +196,7 @@ async def test_services_soak(app_engine: Engine) -> None:
         while time.monotonic() < deadline:
             await asyncio.to_thread(traffic.decide)
             closed = 0
-            for t, outcome in traffic.disputes.values():
-                if not outcome:
-                    continue
+            for t in tenants:
                 with tenant_tx(t, app_engine) as c:
                     closed += c.execute(text("SELECT count(*) FROM ops.cases WHERE kind='dispute' AND "
                                              "status='closed'")).scalar_one()

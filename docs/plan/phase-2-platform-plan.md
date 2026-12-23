@@ -1,5 +1,19 @@
 # Nirantar Phase 2 — from engineering prototype to a real, open-source B2B platform
 
+## Proposed product surfaces and delivery order · 2026-12-22
+
+Extend the existing Next.js app in apps/web. These are design decisions for review, not shipped screens.
+
+1. **Merchant workbench and finance.** Start with the console home and recovery detail. Show failed or abandoned amount, eligible balance, verified captures, refunds, provider settlements and independent bank confirmations separately. Make every number open the underlying records with matching currency, date and tenant filters. Put the voice claims queue beside payment recheck and reconciliation. Show timestamps, outstanding holds, permitted next action and evidence history. Show unknown data as unavailable.
+2. **Customer operations.** Group recovery, checkout recovery, subscriptions, receivables and payment health under Recovery. Group customers, conversations, consent, promises, approvals and exceptions under Operations. Add a voice review screen for language, outcome, latency, errors, human review and version history. Expose transcripts only to permitted reviewers. Keep the outbound switch disabled until independent acceptance.
+3. **Platform administration.** Extend /platform with a separate access boundary. Surface tenant health, pilot limits, provider failures, queues, dead letters, model evaluations, permission changes, incident controls and audit exports. Require a reason and audit entry for privileged changes. No default access to customer audio or cross-tenant impersonation.
+4. **Guided demo.** Isolate synthetic tenants, credentials and queues. Walk through a failed payment, an eligible action, a simulated response, capture verification, settlement and an unresolved exception. Display a persistent demo banner, disable external actions and provide a reset. Never present fixture totals as merchant results.
+5. **Public website.** Navigation — Product, Use cases, Integrations, Security, Pricing, Try demo, Sign in. Use a dark graphite hero, a restrained 3D payment journey and a static reduced-motion alternative. Use high-contrast, compact tables and drawers in the console. Provide keyboard navigation and mobile layouts. No invented customer logos or recovery statistics.
+6. **Free pilot onboarding.** Invite → create business → invite team → read-only provider connection → evidence import → baseline and holdout → policy review → shadow mode. Show pilot limits, remaining usage and expiry. Require written authorization before any live action. Preserve exports and pause paid usage at expiry.
+7. **Billing later.** Separate platform subscription charges from merchant collections. Add plans, entitlements, usage ledger, invoice history, payment verification, refunds, cancellation and explicit upgrade consent. Test duplicate billing events and failed renewals. No automatic conversion from a pilot.
+
+Before release, test every surface with the intended roles, two distinct tenants, empty and stale data, denied access, provider failures and complete evidence drill-down. Report incremental recovery only against a documented comparison group.
+
 Date: 2026-09-28 · Status: in progress — P1 done (ADR-0011, 2026-09-29), P2 done (ADR-0012, 2026-09-29), P3 done for M1 (ADR-0013, 2026-09-29), P4 done (ADR-0014, 2026-10-01) · Deployment is explicitly out of scope until P8.
 
 ---

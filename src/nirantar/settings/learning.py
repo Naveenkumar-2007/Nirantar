@@ -34,6 +34,7 @@ from nirantar.agents.failure_triage import TriageIn, triage
 from nirantar.audit.chain import AuditChain
 from nirantar.core.clock import FixedClock
 from nirantar.db.stores import SqlAuditStore
+from nirantar.recovery.history import INTACT_CAPTURES
 from nirantar.settings import service
 from nirantar.settings.schema import ARMS, CATEGORIES, Effects, Strategy
 
@@ -81,19 +82,40 @@ def _category(code: str | None, reason: str | None) -> str:
 
 def effect_rows(conn: Connection, tenant_id: str) -> list[dict[str, Any]]:
     """One row per verified failed-debit outcome: category, assigned arm, channel actually used (if any)."""
-    rows = conn.execute(text("""
-        SELECT o.outcome, o.debit_id,
-               (SELECT a.arm FROM experiments.assignments a WHERE a.tenant_id=o.tenant_id
-                  AND a.experiment_id=o.experiment_id AND a.customer_id=o.customer_id) AS assigned,
+    # Treat overlapping experiments as ambiguous rather than learning twice from the same debit.
+    # The only SQL substitution is the static shared evidence query.
+    sql = f"""
+        WITH intact AS ({INTACT_CAPTURES}), outcomes AS (
+          SELECT o.*, count(*) OVER (PARTITION BY o.tenant_id,o.debit_id) AS observations
+          FROM experiments.outcomes o
+          WHERE o.tenant_id=:t AND o.verified AND o.debit_id IS NOT NULL
+            AND o.outcome IN ('recovered','unrecovered')
+        )
+        SELECT o.outcome, o.debit_id, a.arm AS assigned, f.error_code, f.error_reason,
                (SELECT e.arm FROM experiments.exposures e WHERE e.tenant_id=o.tenant_id
-                  AND e.experiment_id=o.experiment_id AND e.customer_id=o.customer_id AND e.exposed_at <= o.observed_at
-                  AND e.arm <> 'deferred' ORDER BY e.exposed_at DESC LIMIT 1) AS exposed,
-               (SELECT p.error_code FROM billing.payments p WHERE p.tenant_id=o.tenant_id AND p.debit_id=o.debit_id
-                  AND p.status='failed' ORDER BY p.created_at LIMIT 1) AS error_code,
-               (SELECT p.error_reason FROM billing.payments p WHERE p.tenant_id=o.tenant_id AND p.debit_id=o.debit_id
-                  AND p.status='failed' ORDER BY p.created_at LIMIT 1) AS error_reason
-        FROM experiments.outcomes o
-        WHERE o.tenant_id=:t AND o.verified AND o.outcome IN ('recovered','unrecovered')"""), {"t": tenant_id}).all()
+                  AND e.experiment_id=o.experiment_id AND e.customer_id=o.customer_id AND e.exposed_at<=o.observed_at
+                  AND e.arm <> 'deferred' ORDER BY e.exposed_at DESC LIMIT 1) AS exposed
+        FROM outcomes o
+        JOIN experiments.assignments a ON a.tenant_id=o.tenant_id AND a.experiment_id=o.experiment_id
+          AND a.customer_id=o.customer_id
+        JOIN billing.debits d ON d.tenant_id=o.tenant_id AND d.debit_id=o.debit_id
+          AND d.customer_id=o.customer_id AND d.currency='INR'
+        JOIN billing.subscriptions s ON s.tenant_id=d.tenant_id AND s.subscription_id=d.subscription_id
+          AND s.customer_id=d.customer_id
+        JOIN LATERAL (
+          SELECT p.error_code,p.error_reason FROM billing.payments p
+          WHERE p.tenant_id=d.tenant_id AND p.debit_id=d.debit_id AND p.customer_id=d.customer_id
+            AND p.provider=s.provider AND p.status='failed' AND p.currency=d.currency AND p.amount_minor=d.amount_minor
+          ORDER BY coalesce(p.provider_created_at,p.created_at),p.payment_id LIMIT 1
+        ) f ON true
+        LEFT JOIN intact i ON i.tenant_id=d.tenant_id AND i.debit_id=d.debit_id
+        WHERE o.observations=1 AND (
+          (o.outcome='recovered' AND i.amount_minor=o.value_minor)
+          OR (o.outcome='unrecovered' AND d.status='failed' AND o.value_minor=0 AND NOT EXISTS (
+              SELECT 1 FROM billing.payments p WHERE p.tenant_id=d.tenant_id AND p.debit_id=d.debit_id
+                AND p.status IN ('captured','partially_refunded','refunded'))))
+    """  # noqa: S608
+    rows = conn.execute(text(sql), {"t": tenant_id}).all()
     return [{"recovered": r.outcome == "recovered", "assigned": r.assigned, "exposed": r.exposed,
              "category": _category(r.error_code, r.error_reason)} for r in rows if r.assigned is not None]
 

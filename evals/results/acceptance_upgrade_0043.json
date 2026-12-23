@@ -1,0 +1,97 @@
+{
+  "scope": "Local mock-only acceptance database",
+  "timestamp": "2026-12-22T12:01:45.288541+00:00",
+  "source_sha256": "3121c525cbdc2e0ecb8ebb2b25939521810d43e1cfe0872b716358e3e181c448",
+  "backup_bytes": 239175,
+  "restored_original": true,
+  "rehearsed_upgrade": true,
+  "existing_data_preserved": true,
+  "tables": 84,
+  "rows": 20,
+  "before": {
+    "migration": "0041",
+    "unbalanced_ledger_entries": 0,
+    "missing_or_invalid_indexes": [],
+    "rls_tables_probed": 72,
+    "webhook_digest_mismatches": 0,
+    "tenant_tables_without_rls": [],
+    "rows_visible_without_tenant": 0
+  },
+  "after": {
+    "migration": "0043",
+    "unbalanced_ledger_entries": 0,
+    "missing_or_invalid_indexes": [],
+    "rls_tables_probed": 73,
+    "webhook_digest_mismatches": 0,
+    "tenant_tables_without_rls": [],
+    "rows_visible_without_tenant": 0
+  },
+  "final_source_sha256": "a19f328d585c4d3f5dee4a83aecf7db85ffc3df6c8132ef657efb83eb4fd78ba",
+  "second_restore_upgrade_cleanup": true,
+  "managed_probe": {
+    "ok": false,
+    "expected_source_sha256": "a19f328d585c4d3f5dee4a83aecf7db85ffc3df6c8132ef657efb83eb4fd78ba",
+    "expected_migration": "0043",
+    "checks": {
+      "api": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "worker": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "ready": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "services": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "watchdog": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "web": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "web_api": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "docs": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "schema": {
+        "ok": false,
+        "error": "ConnectError"
+      },
+      "same_build_and_environment": {
+        "ok": false
+      }
+    }
+  },
+  "local_dependency_checks": {
+    "redis_db_13": "PONG",
+    "temporal_namespace": "nirantar-local-acceptance",
+    "redpanda_cluster_healthy": true,
+    "evidence_bucket_head": true,
+    "database_roles_connected": [
+      "nirantar_owner",
+      "nirantar_app",
+      "nirantar_relay"
+    ]
+  },
+  "isolated_test_db": "nirantar_test",
+  "passed_by_module": {
+    "test_verify_runtime": 12,
+    "test_acceptance_999": 1,
+    "test_always_on_services": 5,
+    "test_webhook_pipeline": 21,
+    "test_setu_control": 18,
+    "test_bank_statement_api": 3
+  }
+}

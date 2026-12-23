@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hmac
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,7 +14,7 @@ from sqlalchemy import Engine
 from sqlalchemy.engine import Connection
 
 from nirantar.db.session import get_engine, tenant_tx
-from nirantar.security.keys import AuthError, authenticate_api_key
+from nirantar.security.keys import AuthError, api_key_transaction, authenticate_api_key
 from nirantar.security.oidc import Identity, OIDCVerifier, TokenInvalid, identity, principal_for
 from nirantar.security.rbac import Permission, Principal
 
@@ -28,7 +29,8 @@ class Services:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-def services(request: Request) -> Services:
+async def services(request: Request) -> Services:
+    """Keep this in-memory lookup on the event loop. Authentication still runs in a worker thread."""
     svc: Services = request.app.state.services
     return svc
 
@@ -73,10 +75,42 @@ def principal(authorization: str = Header(default=""), x_nirantar_tenant: str = 
                                   "message": str(exc)}) from exc
 
 
-def require(permission: Permission) -> Callable[[Principal], Principal]:
-    def check(p: Principal = Depends(principal)) -> Principal:
-        if not p.can(permission):
-            raise HTTPException(403, f"missing permission {permission.value}")
+def _check_permission(p: Principal, permission: Permission) -> None:
+    if not p.can(permission):
+        raise HTTPException(403, f"missing permission {permission.value}")
+
+
+@contextmanager
+def authorized_transaction(svc: Services, authorization: str, tenant: str,
+                           permission: Permission) -> Iterator[tuple[Principal, Connection]]:
+    """Enter and exit in the handler's thread. Commit before returning a successful response."""
+    token = authorization.removeprefix("Bearer ").strip()
+    if token.startswith("nk_"):
+        try:
+            with api_key_transaction(svc.engine, token) as (p, conn):
+                _check_permission(p, permission)
+                yield p, conn
+        except AuthError as exc:
+            raise HTTPException(401, "invalid credentials") from exc
+    else:
+        p = principal(authorization, tenant, svc)
+        _check_permission(p, permission)
+        with tenant_tx(p.tenant_id, svc.engine) as conn:
+            yield p, conn
+
+
+ReadTransaction = AbstractContextManager[tuple[Principal, Connection]]
+
+
+async def read_transaction(authorization: str = Header(default=""), x_nirantar_tenant: str = Header(default=""),
+                           svc: Services = Depends(services)) -> ReadTransaction:
+    """Return an unopened context. The synchronous route handles all database work."""
+    return authorized_transaction(svc, authorization, x_nirantar_tenant, Permission.READ)
+
+
+def require(permission: Permission) -> Callable[[Principal], Awaitable[Principal]]:
+    async def check(p: Principal = Depends(principal)) -> Principal:
+        _check_permission(p, permission)
         return p
 
     return check

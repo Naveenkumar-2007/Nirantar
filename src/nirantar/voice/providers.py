@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import os
 import time
+import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -26,6 +27,7 @@ class Transcript:
     text: str
     language_code: str | None
     latency_ms: int
+    review: bool = False
 
 
 class SpeechProvider(Protocol):
@@ -46,15 +48,24 @@ class SarvamSpeech:
         self.stt_model, self.tts_model = stt_model, tts_model
 
     def stt(self, pcm: bytes, rate: int, language: str) -> Transcript:
+        if not any(pcm):
+            return Transcript("", LANG_CODES.get(language), 0)
         t0 = time.perf_counter()
         r = self._c.post(f"{self.BASE}/speech-to-text", headers=self._h,
                          files={"file": ("utterance.wav", pcm_to_wav(pcm, rate), "audio/wav")},
                          data={"model": self.stt_model, "mode": "codemix",
                                "language_code": LANG_CODES.get(language, "unknown")})
         if r.status_code != 200:
-            raise VoiceUnavailable(f"sarvam stt {r.status_code}: {r.text[:200]}")
-        d = r.json()
-        return Transcript(d.get("transcript", ""), d.get("language_code"), int((time.perf_counter() - t0) * 1000))
+            raise VoiceUnavailable(f"sarvam stt HTTP {r.status_code}")
+        try:
+            d = r.json()
+            if not isinstance(d, dict) or not isinstance(d.get("transcript"), str):
+                raise ValueError
+        except ValueError:
+            raise VoiceUnavailable("invalid recognition response") from None
+        transcript = d["transcript"]
+        return Transcript(transcript, d.get("language_code"), int((time.perf_counter() - t0) * 1000),
+                          review=not transcript.strip())
 
     def tts(self, text: str, language: str, rate: int = SAMPLE_RATE) -> tuple[bytes, int]:
         t0 = time.perf_counter()
@@ -62,8 +73,16 @@ class SarvamSpeech:
                          json={"text": text[:2500], "target_language_code": LANG_CODES.get(language, "en-IN"),
                                "model": self.tts_model, "speech_sample_rate": rate})
         if r.status_code != 200:
-            raise VoiceUnavailable(f"sarvam tts {r.status_code}: {r.text[:200]}")
-        pcm, got_rate = wav_to_pcm(base64.b64decode(r.json()["audios"][0]))
+            raise VoiceUnavailable(f"sarvam tts HTTP {r.status_code}")
+        try:
+            audios = r.json()["audios"]
+            if not isinstance(audios, list) or len(audios) != 1 or not isinstance(audios[0], str):
+                raise ValueError
+            pcm, got_rate = wav_to_pcm(base64.b64decode(audios[0], validate=True))
+            if not pcm or len(pcm) > rate * 120:
+                raise ValueError
+        except (ValueError, KeyError, TypeError, EOFError, wave.Error):
+            raise VoiceUnavailable("invalid synthesis response") from None
         if got_rate != rate:
             raise VoiceUnavailable(f"sarvam returned {got_rate} Hz, expected {rate}")
         return pcm, int((time.perf_counter() - t0) * 1000)
@@ -80,7 +99,7 @@ class SarvamSpeech:
                          data={"model": self.stt_model, "mode": "codemix",
                                "language_code": LANG_CODES.get(language or "", "unknown")})
         if r.status_code != 200:
-            raise VoiceUnavailable(f"sarvam stt {r.status_code}: {r.text[:200]}")
+            raise VoiceUnavailable(f"sarvam stt HTTP {r.status_code}")
         d = r.json()
         return Transcript(d.get("transcript", ""), d.get("language_code"), int((time.perf_counter() - t0) * 1000))
 
@@ -89,7 +108,7 @@ class SarvamSpeech:
                          json={"text": text[:2500], "target_language_code": LANG_CODES.get(language, "en-IN"),
                                "model": self.tts_model, "output_audio_codec": codec})
         if r.status_code != 200:
-            raise VoiceUnavailable(f"sarvam tts {r.status_code}: {r.text[:200]}")
+            raise VoiceUnavailable(f"sarvam tts HTTP {r.status_code}")
         return base64.b64decode(r.json()["audios"][0])
 
 

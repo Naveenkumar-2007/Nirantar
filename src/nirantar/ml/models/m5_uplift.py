@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from nirantar.ml.metrics import pehe, qini_auc
+from nirantar.ml.models import training_threads
 
 ARMS = ("none", "whatsapp", "voice")
 TREATED_ARMS = ("whatsapp", "voice")
@@ -46,7 +47,7 @@ def _x(df: pd.DataFrame, cats: dict[str, list[str]]) -> pd.DataFrame:
 
 def _clf() -> lgb.LGBMClassifier:
     return lgb.LGBMClassifier(n_estimators=200, learning_rate=0.05, num_leaves=15, min_child_samples=50, verbose=-1,
-                              random_state=7)
+                              random_state=7, n_jobs=training_threads())
 
 
 class TLearner:
@@ -88,7 +89,7 @@ class DRLearner:
         x = _x(df, self.cats_)
         self.models_ = {
             a: lgb.LGBMRegressor(n_estimators=200, learning_rate=0.05, num_leaves=15, min_child_samples=80,
-                                 verbose=-1, random_state=7).fit(x, pseudo[a])
+                                 verbose=-1, random_state=7, n_jobs=training_threads()).fit(x, pseudo[a])
             for a in TREATED_ARMS
         }
         return self

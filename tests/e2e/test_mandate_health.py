@@ -153,17 +153,26 @@ async def test_mandate_repairs_resume_reauthorise_and_fraud(app_engine: Engine) 
                                                           id=new_id("swp"), task_queue=TASK_QUEUE)
                 assert again["started"] == 0 and again["already_handled"] == 3    # one attempt per problem
 
-            def handle(m: dict[str, Any]) -> Any:
-                with tenant_tx(m["tenant"], app_engine) as c:
-                    wid = c.execute(text("SELECT workflow_id FROM ops.cases WHERE kind='mandate'")).scalar_one()
+            async def handle(m: dict[str, Any]) -> Any:
+                # Sweep completion acknowledges Temporal start, not the first activity's DB commit.
+                deadline = asyncio.get_running_loop().time() + 60
+                while True:
+                    with tenant_tx(m["tenant"], app_engine) as c:
+                        wid = c.execute(text("SELECT workflow_id FROM ops.cases WHERE kind='mandate'")).scalar_one_or_none()
+                    if wid:
+                        break
+                    if asyncio.get_running_loop().time() >= deadline:
+                        pytest.fail("mandate workflow did not persist its case")
+                    await asyncio.sleep(0.2)
                 assert wid.startswith(repair_workflow_id(m["tenant"], m["mandate_id"], ""))
                 return env.client.get_workflow_handle(wid)
 
             # fraud revocation: never nudged, a human decides
-            assert (await handle(fraud).result())["outcome"] == "escalated"
+            fraud_case = await handle(fraud)
+            assert (await fraud_case.result())["outcome"] == "escalated"
 
             # paused UPI AutoPay: "resume in your UPI app" → the customer resumes → token webhook → bridge wakes it
-            hp = handle(paused)
+            hp = await handle(paused)
             with env.auto_time_skipping_disabled():
                 await _wait_stage(hp, "waiting_customer")
                 mock.set_mandate(paused["token"], "active")
@@ -177,7 +186,7 @@ async def test_mandate_repairs_resume_reauthorise_and_fraud(app_engine: Engine) 
                 await capture(hp, "MandateRepairWorkflow")
 
             # validity ends before the next debit: a re-authorisation link; the customer authorises a NEW mandate
-            he = handle(expiring)
+            he = await handle(expiring)
             with env.auto_time_skipping_disabled():
                 await _wait_stage(he, "waiting_customer")
             (link_id, reg), = mock.registrations.items()

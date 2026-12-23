@@ -9,8 +9,13 @@ directly in production.
 from __future__ import annotations
 
 import time
+import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 @dataclass(frozen=True)
@@ -21,6 +26,8 @@ class Rule:
 
 
 RULES = (
+    Rule("/v1/banking/setu/", 60),
+    Rule("/internal/setu/", 120),
     Rule("/v1/public/pay/", 10, "POST"),       # payment confirmations: a person pays once, retries are rare
     Rule("/v1/public/", 60),                   # viewing a pay page
     Rule("/webhooks/", 1200),                  # provider bursts are legitimate; signatures are checked anyway
@@ -52,3 +59,34 @@ class RateLimiter:
             for k in [k for k, v in self._hits.items() if not v or v[-1] <= t - self.window_s][:25_000]:
                 del self._hits[k]
         return True, 0
+
+
+class RequestControls:
+    """Check public limits and stamp response headers without buffering streaming responses."""
+
+    def __init__(self, app: ASGIApp, limiter: RateLimiter) -> None:
+        self.app = app
+        self.limiter = limiter
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = time.perf_counter()
+        rid = Headers(scope=scope).get("x-request-id") or uuid.uuid4().hex
+
+        async def traced(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["x-request-id"] = rid
+                headers["x-response-ms"] = str(int((time.perf_counter() - started) * 1000))
+            await send(message)
+
+        client = scope.get("client")
+        ok, retry = self.limiter.allow(scope["path"], scope["method"], client[0] if client else "unknown")
+        if not ok:
+            response = JSONResponse({"detail": "too many requests"}, status_code=429,
+                                    headers={"Retry-After": str(retry)})
+            await response(scope, receive, traced)
+            return
+        await self.app(scope, receive, traced)

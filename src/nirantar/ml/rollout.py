@@ -34,18 +34,26 @@ def rollout_config() -> dict[str, Any]:
 
 
 def labelled_scores(conn: Connection, tenant_id: str, since: datetime | None = None,
-                    model: str = MODEL_NAME) -> pd.DataFrame:
+                    model: str = MODEL_NAME, *, as_of: datetime | None = None) -> pd.DataFrame:
     """One row per (subject, version): score, role, and the model's own verified label (column `failed` = y)."""
     from nirantar.ml.specs import spec
 
     sp = spec(model)
     rows = conn.execute(text(
-        "SELECT p.subject_id, p.model_version AS version, p.output->>'role' AS role, p.score, p.predicted_at, "
-        "(l.value->>'value')::boolean AS failed FROM ai.predictions p JOIN ai.labels l ON l.tenant_id=p.tenant_id "
-        "AND l.subject_id=p.subject_id AND l.label_name=:ln AND l.source=:ls "
+        "WITH outcomes AS (SELECT tenant_id, subject_id, min(observed_at) AS known_at, "
+        "bool_and((value->>'value')::boolean) AS failed FROM ai.labels "
+        "WHERE tenant_id=:t AND label_name=:ln AND source=:ls AND jsonb_typeof(value->'value')='boolean' "
+        "AND observed_at <= coalesce(CAST(:cutoff AS timestamptz), now()) "
+        "GROUP BY tenant_id, subject_id HAVING count(DISTINCT value->'value')=1) "
+        "SELECT DISTINCT ON (p.subject_id,p.model_version) p.subject_id, p.model_version AS version, "
+        "p.output->>'role' AS role, p.score, p.predicted_at, l.failed "
+        "FROM ai.predictions p JOIN outcomes l ON l.tenant_id=p.tenant_id "
+        "AND l.subject_id=p.subject_id AND p.predicted_at <= l.known_at "
         "WHERE p.tenant_id=:t AND p.model_name=:m AND p.output ? 'role' AND (CAST(:s AS timestamptz) IS NULL "
-        "OR p.predicted_at >= CAST(:s AS timestamptz))"),
-        {"t": tenant_id, "m": model, "s": since, "ln": sp.label_name, "ls": sp.label_source}).all()
+        "OR p.predicted_at >= CAST(:s AS timestamptz)) "
+        "ORDER BY p.subject_id,p.model_version,p.predicted_at DESC,p.prediction_id DESC"),
+        {"t": tenant_id, "m": model, "s": since, "ln": sp.label_name, "ls": sp.label_source,
+         "cutoff": as_of}).all()
     return pd.DataFrame([dict(r._mapping) for r in rows],
                         columns=["subject_id", "version", "role", "score", "predicted_at", "failed"])
 
@@ -56,7 +64,7 @@ def paired(df: pd.DataFrame, version: str, against: str = "decision") -> pd.Data
     mine = df[df.version == version].drop_duplicates("subject_id", keep="last")
     other = (df[(df.role == "decision") & (df.version != version)] if against == "decision"
              else df[df.version.astype(str).str.startswith(against)]).drop_duplicates("subject_id", keep="last")
-    m = mine.merge(other, on="subject_id", suffixes=("", "_inc"))
+    m = mine.merge(other, on=["subject_id", "predicted_at", "failed"], suffixes=("", "_inc"))
     return m[["subject_id", "score", "score_inc", "failed"]]
 
 
@@ -72,10 +80,12 @@ def compare(pairs: pd.DataFrame) -> dict[str, Any]:
 def _set_stage(c: Connection, tenant_id: str, version: str, frm: str, to: str, reason: str,
                evidence: dict[str, Any], actor: str, now: datetime, canary_share: float | None = None,
                model: str = MODEL_NAME) -> None:
-    c.execute(text("UPDATE ai.model_versions SET stage=:to, stage_changed_at=:now, "
+    changed = c.execute(text("UPDATE ai.model_versions SET stage=:to, stage_changed_at=:now, "
                    "canary_share=coalesce(:cs, canary_share) WHERE tenant_id=:t AND model_name=:m AND version=:v "
-                   "AND stage=:frm"), {"to": to, "now": now, "cs": canary_share, "t": tenant_id, "m": model,
-                                       "v": version, "frm": frm})
+                   "AND stage=:frm RETURNING version"), {"to": to, "now": now, "cs": canary_share,
+                                                        "t": tenant_id, "m": model, "v": version, "frm": frm})
+    if changed.scalar_one_or_none() is None:
+        raise ValueError("model stage changed before transition")
     record_event(c, tenant_id, version, frm, to, reason, evidence, actor, now, model=model)
 
 
@@ -88,15 +98,22 @@ def evaluate_rollout(engine: Engine, tenant_id: str, *, now: datetime, actor: st
     moves: list[dict[str, Any]] = []
     with tenant_tx(tenant_id, engine) as c:
         c.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"rollout:{tenant_id}:{model}"})
-        versions = c.execute(text("SELECT version, stage, stage_changed_at FROM ai.model_versions WHERE tenant_id=:t "
+        versions = c.execute(text("SELECT version, stage, stage_changed_at, data_source "
+                                  "FROM ai.model_versions WHERE tenant_id=:t "
                                   "AND model_name=:m AND stage IN ('shadow','canary','champion')"),
                              {"t": tenant_id, "m": model}).all()
-        df = labelled_scores(c, tenant_id, model=model)
+        df = labelled_scores(c, tenant_id, model=model, as_of=now)
 
         def move(v: Any, to: str, reason: str, ev: dict[str, Any], share: float | None = None) -> None:
             _set_stage(c, tenant_id, v.version, v.stage, to, reason, ev, actor, now, share, model=model)
             moves.append({"version": v.version, "from": v.stage, "to": to, "reason": reason, "evidence": ev})
 
+        if c.execute(text("SELECT 1 FROM core.provider_accounts WHERE tenant_id=:t AND mode='live' LIMIT 1"),
+                     {"t": tenant_id}).first():
+            for v in versions:
+                if v.data_source != "tenant":
+                    move(v, "retired", "live account requires tenant training data", {"source": v.data_source})
+            versions = [v for v in versions if v.data_source == "tenant"]
         champion = next((v for v in versions if v.stage == "champion"), None)
         canary = next((v for v in versions if v.stage == "canary"), None)
         # 1. champion health (rollback to the prior)
@@ -141,6 +158,7 @@ def manual_rollback(engine: Engine, tenant_id: str, version: str, *, reason: str
     if not reason.strip():
         raise ValueError("a reason is required")
     with tenant_tx(tenant_id, engine) as c:
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"rollout:{tenant_id}:{model}"})
         row = c.execute(text("SELECT stage FROM ai.model_versions WHERE tenant_id=:t AND model_name=:m AND version=:v"),
                         {"t": tenant_id, "m": model, "v": version}).one_or_none()
         if row is None or row.stage not in ("shadow", "canary", "champion"):

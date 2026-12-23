@@ -26,11 +26,13 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
           </Link>
         ))}
       </div>
-      <Card>
+      <section className="mb-4 grid gap-4 rounded-xl border bg-card p-5 sm:grid-cols-3" aria-label="Current page activity">
+{Object.entries({"Tool calls on page":data.items.length,"Distinct cases":new Set(data.items.flatMap(a=>a.case_id?[a.case_id]:[])).size,"Linked approvals":new Set(data.items.flatMap(a=>a.approval_id?[a.approval_id]:[])).size}).map(([label,value])=><div key={label}><p className="text-xs text-muted-foreground">{label}</p><strong className="text-2xl tabular-nums">{value}</strong></div>)}
+</section><Card>
         {data.items.length === 0 ? (
           <Empty title="No agent activity yet" />
         ) : (
-          <Table head={["When (IST)", "Agent", "Tool", "Policy", "Result", "Case"]}>
+          <Table head={["When (IST)", "Agent", "Tool", "Policy", "Result", "Case","Evidence"]}>
             {data.items.map((a) => (
               <Tr key={a.action_id}>
                 <Td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{ist(a.created_at)}</Td>
@@ -39,7 +41,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                 <Td>{a.policy_decision ? <Badge>{a.policy_decision}</Badge> : <span className="text-xs text-muted-foreground">read</span>}</Td>
                 <Td><Badge>{a.status}</Badge></Td>
                 <Td className="text-xs text-muted-foreground">{a.case_id ?? "—"}</Td>
-              </Tr>
+              <Td><details><summary className="cursor-pointer text-primary">Trace</summary><p>Action {a.action_id}</p><p>Policy {a.policy_version??"Unavailable"}</p>{a.approval_id&&<Link className="underline" href="/approvals">Approval {a.approval_id}</Link>}</details></Td></Tr>
             ))}
           </Table>
         )}

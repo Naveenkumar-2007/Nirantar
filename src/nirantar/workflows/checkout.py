@@ -29,6 +29,7 @@ ESCALATE_AFTER = timedelta(hours=4)          # after the follow-up, for high-val
 EXPIRE_AFTER = timedelta(hours=72)
 POLL = timedelta(hours=6)
 MAX_DEFERRALS = 2
+RESPECT_EXPIRY = "checkout-no-message-after-expiry"   # replay-safe: older histories never checked
 
 
 @dataclass
@@ -55,6 +56,7 @@ class CheckoutRecoveryWorkflow:
         self._wake = False
         self.stage = "init"
         self.trace: list[dict[str, Any]] = []
+        self._expire_at: datetime | None = None
 
     @workflow.signal
     def checkout_update(self, _: dict[str, Any]) -> None:
@@ -96,6 +98,12 @@ class CheckoutRecoveryWorkflow:
         """One contact step, deferred (not dropped) when the contact window refuses it."""
         res: dict[str, Any] = {}
         for attempt in range(MAX_DEFERRALS + 1):
+            if (self._expire_at is not None and workflow.now() >= self._expire_at
+                    and workflow.patched(RESPECT_EXPIRY)):
+                # a held or late message (deferral, or the worker was down) never goes out for an expired checkout
+                res = {"status": "skipped", "reason": "checkout expired before this message could be sent"}
+                self.trace.append({"step": step, "at": workflow.now().isoformat(), "result": res})
+                return res
             self.stage = step
             res = await workflow.execute_activity("checkout_step", self._step(inp, step), **ACT)
             self.trace.append({"step": step, "at": workflow.now().isoformat(), "result": res})
@@ -121,6 +129,7 @@ class CheckoutRecoveryWorkflow:
             self.stage = "waiting:quiet"
             await self._sleep(quiet)
         expire_at = datetime.fromisoformat(st["created_at"]) + EXPIRE_AFTER
+        self._expire_at = expire_at
 
         # 2. assess once
         a: dict[str, Any] = await workflow.execute_activity("checkout_assess", self._step(inp), **ACT)

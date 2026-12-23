@@ -107,7 +107,8 @@ def decide(conn: Connection, approver: Principal, approval_id: str, grant: bool,
                  "exp": int((now + token_ttl).timestamp())})
 
 
-def redeem(conn: Connection, token: str, tenant_id: str, tool_name: str, params_hash: str, now: datetime) -> str:
+def redeem(conn: Connection, token: str, tenant_id: str, tool_name: str, params_hash: str, now: datetime,
+           *, action_id: str | None = None, approval_id: str | None = None) -> str:
     """Verify and consume a token. Returns the approval_id. Raises ApprovalError on any mismatch."""
     claims = _verify_sig(token)
     if claims.get("tid") != tenant_id:
@@ -116,12 +117,16 @@ def redeem(conn: Connection, token: str, tenant_id: str, tool_name: str, params_
         raise ApprovalError("token is scoped to a different tool")
     if claims.get("ph") != params_hash:
         raise ApprovalError("parameters changed after approval")
+    if action_id is not None and (claims.get("act") != action_id or claims.get("aid") != approval_id):
+        raise ApprovalError("approval does not match the requested action")
     if int(claims.get("exp", 0)) < int(now.timestamp()):
         raise ApprovalError("token expired")
     used = conn.execute(
         text("UPDATE ops.approvals SET status='used', used_at=:n WHERE tenant_id=:t AND approval_id=:a "
+             "AND action_id=:act AND tool_name=:tool AND params_hash=:ph "
              "AND status='granted' AND token_jti=:j RETURNING approval_id"),
-        {"n": now, "t": tenant_id, "a": claims["aid"], "j": claims["jti"]},
+        {"n": now, "t": tenant_id, "a": claims["aid"], "j": claims["jti"], "act": claims["act"],
+         "tool": tool_name, "ph": params_hash},
     ).one_or_none()
     if used is None:
         raise ApprovalError("token already used or approval not granted")

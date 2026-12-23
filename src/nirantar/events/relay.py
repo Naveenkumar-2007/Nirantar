@@ -56,15 +56,16 @@ class KafkaProducer:
         return remaining
 
 
-def relay_once(engine: Engine, producer: Producer, batch_size: int = 200) -> int:
-    """Publish one batch. Returns the number of events published."""
+def relay_once(engine: Engine, producer: Producer, batch_size: int = 200, *, tenant_id: str | None = None) -> int:
+    """Publish one batch, optionally restricted to a single tenant for isolated drills."""
     with engine.begin() as conn:
         rows = conn.execute(
             text(
                 "SELECT tenant_id, event_id, event_type, subject_id, envelope FROM events.outbox "
-                "WHERE published_at IS NULL ORDER BY created_at LIMIT :n FOR UPDATE SKIP LOCKED"
+                "WHERE published_at IS NULL AND (CAST(:tenant AS text) IS NULL OR tenant_id=:tenant) "
+                "ORDER BY created_at LIMIT :n FOR UPDATE SKIP LOCKED"
             ),
-            {"n": batch_size},
+            {"n": batch_size, "tenant": tenant_id},
         ).all()
         if not rows:
             return 0
@@ -112,7 +113,7 @@ def run_forever(idle_sleep_s: float = 0.5, max_backoff_s: float = 30.0) -> None:
             if n == 0:
                 time.sleep(idle_sleep_s)
         except Exception as exc:  # keep the relay alive; the batch is retried (at-least-once)
-            log.warning("relay_error", error=str(exc)[:300], backoff_s=backoff)
+            log.warning("relay_error", error=type(exc).__name__, backoff_s=backoff)
             time.sleep(backoff)
             backoff = min(max_backoff_s, backoff * 2)
 

@@ -154,9 +154,17 @@ class Automation(_Strict):
     reason: str = Field("", max_length=300)
 
 
+class AI(_Strict):
+    """LLM gateway v2 (ADR-0033): what this business's AI may spend. Over the budget or the rate, the AI steps
+    aside and the deterministic path runs (approved templates, keyword rules) — money workflows never wait on it."""
+    monthly_budget_usd: float = Field(5.0, ge=0, le=10_000)
+    max_calls_per_minute: int = Field(60, ge=1, le=6000)
+
+
 NAMESPACES: dict[str, type[_Strict]] = {"channels": Channels, "strategy": Strategy, "effects": Effects,
                                         "experiments": Experiments, "policy": Policy, "retention": Retention,
-                                        "operations": Operations, "automation": Automation}
+                                        "operations": Operations, "automation": Automation,
+                                        "ai": AI}
 
 
 @cache

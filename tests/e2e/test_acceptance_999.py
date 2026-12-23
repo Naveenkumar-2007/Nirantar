@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, text
 
+from nirantar.api.queries import debit_detail
 from nirantar.audit.chain import AuditChain
 from nirantar.billing.service import (
     NewCustomer,
@@ -57,6 +58,8 @@ from tests.replay.capture import capture
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 TRACE_FILE = Path(__file__).resolve().parents[2] / "evals" / "results" / "acceptance_trace.json"
+if os.environ.get("NIRANTAR_BACKEND_ACCEPTANCE") == "1":
+    TRACE_FILE = Path(__file__).resolve().parents[2] / ".local" / "acceptance_trace.json"
 
 
 def _llm() -> LLMGateway:
@@ -191,9 +194,16 @@ async def test_acceptance_999_rupee_subscription(app_engine: Engine) -> None:
     closed = stages["verify_and_close"]["result"]
     assert closed["evidence"]["verified"] and len(closed["label_ids"]) == 2
     assert closed["live_eval"]["n_labelled"] >= 1                                      # evaluation updated
+    assert closed["live_eval"]["data_source"] == "synthetic"
     assert any("₹999.00" in m.text for m in sink.messages)                             # amount from the debit
 
     with tenant_tx(tenant, app_engine) as c:
+        detail = debit_detail(c, debit)
+        assert detail is not None
+        proof = detail["financial_evidence"]
+        assert proof["state"] == "capture_only" and proof["provider"] == "mock"
+        assert proof["retained_minor"] == 99_900 and proof["payment_id"]
+        assert proof["settled_minor"] is None and proof["bank_confirmed_minor"] is None
         ledger = Ledger(SqlLedgerStore(c))
         assert ledger.balance(tenant, RECEIVABLE).is_zero                              # accrued then settled
         assert ledger.balance(tenant, clearing_account("mock")) == Money.of("999")

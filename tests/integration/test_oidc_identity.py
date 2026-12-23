@@ -101,3 +101,24 @@ def test_api_keys_still_work_alongside_people(client: TestClient, app_engine: En
     r = client.get("/v1/overview", headers={"Authorization": f"Bearer {demo['api_keys']['viewer']}"})
     assert r.status_code == 200
     assert client.get("/v1/me", headers={"Authorization": f"Bearer {demo['api_keys']['owner']}"}).status_code == 401
+
+
+def test_member_revocation_preserves_last_owner(app_engine: Engine) -> None:
+    from nirantar.billing.service import create_tenant
+    from nirantar.core.ids import new_id
+    from nirantar.db.session import tenant_tx
+    from nirantar.security.oidc import add_membership, identity, revoke_member, touch_user
+
+    tenant = new_id("ten")
+    owner, member = str(uuid.uuid4()), str(uuid.uuid4())
+    with tenant_tx(tenant, app_engine) as conn:
+        create_tenant(conn, tenant, "Membership test")
+    for sub in (owner, member):
+        touch_user(app_engine, {"sub": sub})
+    add_membership(app_engine, owner, tenant, ["owner"], None)
+    add_membership(app_engine, member, tenant, ["viewer"], owner)
+    with pytest.raises(ValueError, match="last active owner"):
+        revoke_member(app_engine, tenant, owner, "user:owner")
+    assert revoke_member(app_engine, tenant, member, "user:owner")
+    assert identity(app_engine, {"sub": member}).memberships == ()
+    assert not revoke_member(app_engine, tenant, member, "user:owner")

@@ -2,6 +2,7 @@ import "server-only";
 
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { canUsePlatform } from "@/lib/platform-access";
 
 /** Server-side client for the Nirantar API.
  * Signed-in mode (OIDC configured): every call carries the PERSON's access token and the business they act in;
@@ -24,8 +25,11 @@ function headers(kind: KeyKind): Record<string, string> {
 }
 
 async function authHeaders(kind: KeyKind): Promise<Record<string, string>> {
-  if (kind === "platform") return headers(kind);
   const session = await getSession();
+  if (kind === "platform") {
+    if (!canUsePlatform(session)) throw new ApiError(403, "Platform access required");
+    return headers(kind);
+  }
   if (session === null && process.env.NIRANTAR_OIDC_ISSUER) redirect("/login");
   if (session) {
     const h: Record<string, string> = { Authorization: `Bearer ${session.accessToken}` };

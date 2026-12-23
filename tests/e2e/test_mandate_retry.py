@@ -39,7 +39,7 @@ from nirantar.workflows.bridge import workflow_id
 from nirantar.workflows.debit_cycle import DebitCycleWorkflow
 from tests.replay.capture import capture
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+pytestmark = pytest.mark.integration
 QUEUE = "mandate-retry-test"
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -124,6 +124,7 @@ def _never() -> bool:
     return False
 
 
+@pytest.mark.asyncio
 async def test_bank_failure_then_low_balance_then_paid_within_the_cap(app_engine: Engine,
                                                                       merchant: dict[str, Any]) -> None:
     m, t = merchant, merchant["tenant"]
@@ -152,6 +153,7 @@ async def test_bank_failure_then_low_balance_then_paid_within_the_cap(app_engine
     assert len(attempts) <= MAX_ATTEMPTS
 
 
+@pytest.mark.asyncio
 async def test_revoked_mandate_is_never_retried(app_engine: Engine, merchant: dict[str, Any]) -> None:
     m, t = merchant, merchant["tenant"]
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=m["app"]), base_url="http://t") as api:
@@ -168,6 +170,55 @@ async def test_revoked_mandate_is_never_retried(app_engine: Engine, merchant: di
     with tenant_tx(t, app_engine) as c:
         n = c.execute(text("SELECT count(*) FROM billing.debit_attempts WHERE debit_id=:d"), {"d": debit}).scalar_one()
     assert n == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "hours"), [("cancelled", -1), ("notified", 1)])
+async def test_mandate_respects_attempt_schedule(app_engine: Engine, merchant: dict[str, Any],
+                                                 status: str, hours: int) -> None:
+    m, t = merchant, merchant["tenant"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=m["app"]), base_url="http://t") as api:
+        _, debit = await _setup(api, m, app_engine)
+    with tenant_tx(t, app_engine) as c:
+        c.execute(text("""
+            INSERT INTO billing.debit_attempts
+                (tenant_id,debit_id,attempt,kind,planned_for,reason,notice_sent_at,status,created_at,updated_at)
+            VALUES (:t,:d,1,'initial',:due,'test',now()-interval '25 hours',:status,now(),now())
+        """), {"t": t, "d": debit, "status": status, "due": datetime.now(UTC) + timedelta(hours=hours)})
+    gw = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": m["mock"], "comms": m["sink"]})
+    result = gw.call(tenant_id=t, agent_id="retry_sequencer", tool_name="mandate.charge_debit",
+                     args={"debit_id": debit, "attempt": 1})
+    assert result.status == "failed" and "cancelled or not due" in (result.error or "")
+    assert not m["mock"].mandate_charges
+
+
+@pytest.mark.asyncio
+async def test_competing_attempts_only_charge_once(app_engine: Engine, merchant: dict[str, Any]) -> None:
+    m, t = merchant, merchant["tenant"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=m["app"]), base_url="http://t") as api:
+        _, debit = await _setup(api, m, app_engine)
+    with tenant_tx(t, app_engine) as c:
+        c.execute(text("""
+            INSERT INTO billing.debit_attempts
+                (tenant_id,debit_id,attempt,kind,planned_for,reason,notice_sent_at,status,created_at,updated_at)
+            SELECT :t,:d,n,CASE WHEN n=1 THEN 'initial' ELSE 'retry' END,now(),'test',
+                   now()-interval '25 hours','notified',now(),now() FROM generate_series(1,2) n
+        """), {"t": t, "d": debit})
+    gw = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": m["mock"], "comms": m["sink"]})
+
+    def charge(attempt: int) -> Any:
+        return gw.call(tenant_id=t, agent_id="retry_sequencer", tool_name="mandate.charge_debit",
+                       args={"debit_id": debit, "attempt": attempt})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(charge, [1, 2])
+    assert first.status == "executed" and first.output["charged"]
+    assert second.status == "failed"
+    assert [x["receipt"] for x in m["mock"].mandate_charges] == [f"{debit}.a1"]
+    notice = gw.call(tenant_id=t, agent_id="retry_sequencer", tool_name="mandate.notify_retry",
+                     args={"debit_id": debit, "attempt": 2})
+    assert notice.status == "failed" and "payment evidence" in (notice.error or "")
+    assert not m["sink"].messages
 
 
 def test_the_charge_tool_refuses_unsafe_charges(app_engine: Engine, merchant: dict[str, Any]) -> None:

@@ -127,7 +127,7 @@ def _ts() -> str:
 
 
 def test_window_templates_inbound_voice_stop_and_statuses(app_engine: Engine, graph: FakeGraph, wa: WhatsAppCloud,
-                                                          merchant: dict[str, Any]) -> None:
+                                                          merchant: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     t, cust = merchant["tenant"], merchant["customer"]
     sink = ChannelSink(app_engine, wa, StubSpeech(["mera OTP 482913 hai, main kal pay karunga"]))
     tpl = OutboundTemplate("whatsapp.recovery", "hi", {"name": "Lakshmi", "amount": "₹499.00", "plan": "Chai Club",
@@ -148,20 +148,23 @@ def test_window_templates_inbound_voice_stop_and_statuses(app_engine: Engine, gr
         ["Lakshmi", "Chai Club", "₹499.00", "https://rzp.io/i/abc"]          # Hindi body order, not English
 
     # statuses: delivered → read; a late "delivered" never moves it back
-    for st in ("delivered", "read", "delivered"):
-        process_whatsapp(app_engine, json.loads(_webhook(statuses=[{"id": mid, "status": st, "timestamp": _ts(),
+    delayed = str(int(_ts()) - 60)
+    for st in ("delivered", "read", "delivered", "failed"):
+        process_whatsapp(app_engine, json.loads(_webhook(statuses=[{"id": mid, "status": st, "timestamp": delayed,
                                                                      "recipient_id": NUMBER}])), wa=wa)
     with tenant_tx(t, app_engine) as c:
-        assert c.execute(text("SELECT status FROM comms.messages WHERE message_id=:m"), {"m": mid}).scalar_one() == \
-            "read"
+        row = c.execute(text("SELECT status,updated_at FROM comms.messages WHERE message_id=:m"), {"m": mid}).one()
+        assert row.status == "read" and row.updated_at.timestamp() > int(delayed)
 
     # the customer answers with a voice note → Sarvam STT → OTP redacted → reply event on their open debit
     res = process_whatsapp(app_engine, json.loads(_webhook(messages=[{
-        "from": NUMBER, "id": "wamid.in1", "timestamp": _ts(), "type": "audio",
+        "from": NUMBER, "id": "wamid.in1", "timestamp": delayed, "type": "audio",
         "audio": {"id": "media.in1", "mime_type": "audio/ogg; codecs=opus", "voice": True}}])), wa=wa,
         speech=sink.speech)
     assert res.messages == 1
     with tenant_tx(t, app_engine) as c:
+        received = c.execute(text("SELECT created_at,updated_at FROM comms.messages WHERE message_id='wamid.in1'")).one()
+        assert received.created_at.timestamp() == int(delayed) < received.updated_at.timestamp()
         ev = c.execute(text("SELECT envelope FROM events.outbox WHERE event_type='reply.received'")).scalar_one()
         evd = c.execute(text("SELECT extracted_fields FROM ai.evidence WHERE modality='voice_note'")).scalar_one()
     payload = (ev if isinstance(ev, dict) else json.loads(ev))["payload"]
@@ -176,12 +179,31 @@ def test_window_templates_inbound_voice_stop_and_statuses(app_engine: Engine, gr
     assert again.duplicates == 1 and again.messages == 0
 
     # inside the 24 h window now: free text is allowed (no template needed)
-    sink.send("whatsapp", cust, "Thanks, noted.", datetime.now(UTC), tenant_id=t)
+    failed = sink.send("whatsapp", cust, "Thanks, noted.", datetime.now(UTC), tenant_id=t)
     assert graph.sent()[-1]["type"] == "text"
+    for st in ("failed", "failed", "sent"):
+        process_whatsapp(app_engine, json.loads(_webhook(statuses=[{
+            "id": failed, "status": st, "timestamp": _ts(), "recipient_id": NUMBER,
+            "errors": [{"code": 131026, "title": "Undeliverable"}]}])), wa=wa)
+    with tenant_tx(t, app_engine) as c:
+        assert tuple(c.execute(text("SELECT status,error_code FROM comms.messages WHERE message_id=:m"),
+                               {"m": failed}).one()) == ("failed", "131026")
 
     # STOP opts out immediately; the Guardian then refuses optional WhatsApp contact
-    process_whatsapp(app_engine, json.loads(_webhook(messages=[{
-        "from": NUMBER, "id": "wamid.in2", "timestamp": _ts(), "type": "text", "text": {"body": "STOP"}}])), wa=wa)
+    from nirantar.db.stores import Outbox
+
+    stop = json.loads(_webhook(messages=[{
+        "from": NUMBER, "id": "wamid.in2", "timestamp": _ts(), "type": "text", "text": {"body": "STOP"}}]))
+
+    def unavailable(*args: Any) -> None:
+        raise RuntimeError("outbox unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Outbox, "add", unavailable)
+        with pytest.raises(RuntimeError, match="outbox unavailable"):
+            process_whatsapp(app_engine, stop, wa=wa)
+    assert process_whatsapp(app_engine, stop, wa=wa).opted_out == 1
+    assert process_whatsapp(app_engine, stop, wa=wa).duplicates == 1
     gw = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "comms": sink,
                                                         "provider": merchant["mock"]})
     r = gw.call(tenant_id=t, agent_id="conversation_agent", tool_name="comms.send_whatsapp",

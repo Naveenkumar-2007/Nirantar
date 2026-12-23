@@ -1,0 +1,80 @@
+{
+  "source_class": "public_research",
+  "version": 1,
+  "snapshot": "b2eaf76f5bf54b1d5fffaffba9b9339aad31fba0430a9d77268f957aeaa71209",
+  "algorithm": "logistic_regression",
+  "merchant_evidence": false,
+  "production_eligible": false,
+  "session_purchase": {
+    "source": "https://doi.org/10.24432/C5F88Q",
+    "rows": 12330,
+    "test_months": [
+      "Nov",
+      "Dec"
+    ],
+    "purchase_sessions": 1908,
+    "target": "session purchase, not checkout abandonment",
+    "features": [
+      "OperatingSystems",
+      "Browser",
+      "Region",
+      "TrafficType",
+      "VisitorType",
+      "Weekend"
+    ],
+    "train_rows": 7605,
+    "test_rows": 4725,
+    "test_positive": 976,
+    "training_prevalence": 0.12255095332018409,
+    "baseline_brier": 0.1709511253912205,
+    "metrics": {
+      "auc": 0.5991022469379813,
+      "pr_auc": 0.26223705614254383,
+      "brier": 0.16601430271144563,
+      "ece": 0.06753876436459932,
+      "base_rate": 0.20656084656084656
+    },
+    "beats_prior_brier": true
+  },
+  "repeat_purchase": {
+    "source": "https://doi.org/10.24432/C5CG6D",
+    "lines": 1067371,
+    "cancellation_lines": 19494,
+    "missing_customer_lines": 243007,
+    "eligible_orders": 36969,
+    "overlapping_orders_removed": 776,
+    "train_cutoff": "2011-03-01",
+    "test_cutoff": "2011-09-01",
+    "target": "repeat positive-price order within 90 days after 180 days of history",
+    "features": [
+      "recency_days",
+      "log_orders",
+      "log_units",
+      "log_spend"
+    ],
+    "train_rows": 3349,
+    "test_rows": 2772,
+    "test_positive": 1683,
+    "training_prevalence": 0.42281277993430877,
+    "baseline_brier": 0.2724979855269747,
+    "metrics": {
+      "auc": 0.7320921634647125,
+      "pr_auc": 0.8223831581316858,
+      "brier": 0.23223780528750185,
+      "ece": 0.17366595107427163,
+      "base_rate": 0.6071428571428571
+    },
+    "beats_prior_brier": true
+  },
+  "phonepe": {
+    "commit": "1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c",
+    "quarters": 35,
+    "latest": {
+      "quarter": "2026Q3",
+      "registered_merchants": 51599984,
+      "Retail": 25911773399,
+      "Utility": 2110553902,
+      "P2P": 12348677712
+    }
+  }
+}

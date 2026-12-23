@@ -394,8 +394,9 @@ class DebitActivities:
                 verified = debit.status != "succeeded"      # provider/ledger agree nothing arrived
             outcome = expect if verified else "unverified"
             value = debit.amount_minor if outcome == "recovered" else 0
+            closed_at = self._now(step)
             closed = close_cycle(c, c_.tenant_id, c_.debit_id, c_.customer_id, outcome, verified, value,
-                                 step.payload.get("prediction_id"), c_.experiment_id, step.case_id, self._now(step))
+                                 step.payload.get("prediction_id"), c_.experiment_id, step.case_id, closed_at)
         receipt = None
         if closed.verified and closed.outcome in ("paid_on_time", "recovered") and \
                 self._method(c_.tenant_id, c_.debit_id) == "payment_link":
@@ -408,7 +409,7 @@ class DebitActivities:
                 receipt = {"status": r.status, "error": r.error}
             except ChannelNotConnected as exc:          # the payment stands; the receipt can be re-sent later
                 receipt = {"status": "not_sent", "error": str(exc)[:200]}
-        live = evaluate_live(self.d.engine, c_.tenant_id)
+        live = evaluate_live(self.d.engine, c_.tenant_id, as_of=closed_at)
         return {"outcome": closed.outcome, "verified": closed.verified, "label_ids": closed.label_ids,
                 "receipt": receipt,
                 "experiment_outcome_id": closed.outcome_id, "outcome_event_id": closed.event_id,

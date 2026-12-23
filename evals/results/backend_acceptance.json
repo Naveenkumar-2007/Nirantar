@@ -1,0 +1,51 @@
+{
+  "scope": "Controlled fixtures only. No live providers, merchant revenue or uplift.",
+  "timestamp": "2026-12-21T12:30:24.488940+00:00",
+  "source_sha256": "0ae334f36bf853a6e0309ce8997d0234372b33f79c86a6de465437c9de491599",
+  "migration": "0041",
+  "revision": "fa1cc19e78c18225aeb03ba6452aaa38d34bb400",
+  "passed": 127,
+  "suites": {
+    "test_acceptance_999": 1,
+    "test_recovery_batch": 6,
+    "test_business_loop": 7,
+    "test_checkout_recovery": 5,
+    "test_mandate_health": 2,
+    "test_mandate_retry": 3,
+    "test_payment_health": 1,
+    "test_provider_retries": 5,
+    "test_receivables": 3,
+    "test_revival_loop": 1,
+    "test_always_on_services": 5,
+    "test_mcp_server": 2,
+    "test_a2a_server": 2,
+    "test_api": 16,
+    "test_bank_statement_api": 2,
+    "test_setu_control": 18,
+    "test_failure_history": 1,
+    "test_copilot": 12,
+    "test_rag": 5,
+    "test_financial_proof": 1,
+    "test_setu": 15,
+    "test_bank_matching": 14
+  },
+  "excluded_live_tests": [
+    "test_copilot_eval_gates_with_a_live_model",
+    "test_live_grounded_answer"
+  ],
+  "batch": {
+    "currency": "INR",
+    "bank_confirmed_minor": null,
+    "dispatches": 24,
+    "treatment_customers": 27,
+    "treatment_recovered": 12,
+    "treatment_eligible_minor": 1347300,
+    "treatment_retained_minor": 598800,
+    "treatment_settled_minor": 0,
+    "holdout_customers": 13,
+    "holdout_recovered": 1,
+    "holdout_eligible_minor": 648700,
+    "holdout_retained_minor": 49900,
+    "holdout_settled_minor": 0
+  }
+}

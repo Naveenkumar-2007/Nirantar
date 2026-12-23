@@ -369,6 +369,12 @@ class MockProvider:
         self.subs[provider_subscription_id].status = SubscriptionStatus.ACTIVE
         return self._sub(provider_subscription_id)
 
+    def fetch_refund(self, refund_id: str) -> Refund:
+        for refund in self.refunds.values():
+            if refund.refund_id == refund_id:
+                return refund
+        raise ProviderRejected("unknown refund")
+
     def create_refund(self, provider_payment_id: str, amount: Money, idempotency_key: str) -> Refund:
         self._guard("create_refund", (provider_payment_id, idempotency_key))
         if idempotency_key in self.refunds:

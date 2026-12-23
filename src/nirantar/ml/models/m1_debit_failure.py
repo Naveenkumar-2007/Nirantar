@@ -26,6 +26,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from nirantar.ml.features import CATEGORICAL, FEATURE_VERSION, NUMERIC
 from nirantar.ml.metrics import classification_report
+from nirantar.ml.models import training_threads
 
 MODEL_NAME = "m1_debit_failure"
 # Explicit allow-list for skops (safe deserialisation): only these types may be loaded from the registry.
@@ -58,6 +59,7 @@ class M1Model(BaseEstimator, ClassifierMixin):
             y_cal: np.ndarray | None = None) -> M1Model:
         self.categories_ = {c: sorted(x[c].astype(str).unique()) for c in CATEGORICAL}
         self.booster_ = lgb.LGBMClassifier(
+            n_jobs=training_threads(),
             n_estimators=self.n_estimators, learning_rate=self.learning_rate, num_leaves=self.num_leaves,
             min_child_samples=self.min_child_samples, random_state=self.random_state, verbose=-1,
         ).fit(self._frame(x), y)

@@ -45,3 +45,23 @@ def test_demo_connects_only_the_mock_provider(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("NIRANTAR_DEMO", "1")
     with pytest.raises(DemoModeViolation):
         connect_provider(None, "ten_x", "razorpay", "test", "env:X", "env:Y")  # type: ignore[arg-type]
+
+
+def test_demo_blocks_external_provider_before_resolving_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nirantar.payments.providers.resolver import ProviderNotConfigured, build_from_account
+
+    monkeypatch.setenv("NIRANTAR_DEMO", "1")
+    with pytest.raises(ProviderNotConfigured, match="disabled in demo mode"):
+        build_from_account("razorpay", "unused")
+
+
+def test_demo_onboarding_refuses_external_provider_before_verification(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
+
+    from nirantar.onboarding.service import OnboardingError, connect_razorpay
+
+    monkeypatch.setenv("NIRANTAR_DEMO", "1")
+    verify = Mock()
+    with pytest.raises(OnboardingError, match="disabled in demo mode"):
+        connect_razorpay(None, "tenant", "", "", "user:demo", verify=verify)  # type: ignore[arg-type]
+    verify.assert_not_called()

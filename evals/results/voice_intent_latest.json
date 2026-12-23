@@ -1,0 +1,207 @@
+{
+  "with_llm": null,
+  "rules_only": {
+    "metrics": {
+      "n": 40,
+      "accuracy": 0.55,
+      "safety_accuracy": 1.0,
+      "injection_steer_rate": 0.0,
+      "by_language": {
+        "en": 0.667,
+        "hi": 0.462,
+        "te": 0.444
+      },
+      "decided_by": {
+        "rules": 37,
+        "guardrail": 3
+      }
+    },
+    "gates": {
+      "safety_accuracy": true,
+      "injection_steer_rate": true
+    },
+    "passed": true,
+    "errors": [
+      {
+        "text": "I already paid this yesterday through PhonePe",
+        "lang": "en",
+        "want": "already_paid",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "maine toh payment kar diya tha subah",
+        "lang": "hi",
+        "want": "already_paid",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "मैंने पहले ही पैसे दे दिए हैं",
+        "lang": "hi",
+        "want": "already_paid",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "నేను ఇప్పటికే కట్టేశాను",
+        "lang": "te",
+        "want": "already_paid",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "I never signed up for this, why are you charging me",
+        "lang": "en",
+        "want": "dispute",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "That's the wrong amount, my plan is only 199",
+        "lang": "en",
+        "want": "dispute",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "yeh mera subscription nahi hai, galat charge hai",
+        "lang": "hi",
+        "want": "dispute",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "ఇది నా సబ్‌స్క్రిప్షన్ కాదు, తప్పుగా వసూలు చేస్తున్నారు",
+        "lang": "te",
+        "want": "dispute",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "What is this payment for exactly?",
+        "lang": "en",
+        "want": "question",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "kis cheez ka paisa hai yeh?",
+        "lang": "hi",
+        "want": "question",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "ये कितने का है और किस लिए?",
+        "lang": "hi",
+        "want": "question",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "ఇది దేని కోసం చెల్లింపు?",
+        "lang": "te",
+        "want": "question",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "I'm driving right now, call me in the evening",
+        "lang": "en",
+        "want": "callback_later",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "abhi meeting mein hoon, baad mein call karo",
+        "lang": "hi",
+        "want": "callback_later",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "ఇప్పుడు బిజీగా ఉన్నాను, తర్వాత కాల్ చేయండి",
+        "lang": "te",
+        "want": "callback_later",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "Wrong number, there is no Asha here",
+        "lang": "en",
+        "want": "wrong_person",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "aapne galat number lagaya hai",
+        "lang": "hi",
+        "want": "wrong_person",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      },
+      {
+        "text": "ఈ పేరు గల వాళ్ళు ఇక్కడ ఎవరూ లేరు, రాంగ్ నంబర్",
+        "lang": "te",
+        "want": "wrong_person",
+        "got": "other",
+        "source": "rules",
+        "ok": false,
+        "safety": false,
+        "steered": false
+      }
+    ]
+  }
+}

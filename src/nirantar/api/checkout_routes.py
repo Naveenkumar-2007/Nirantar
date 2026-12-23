@@ -13,15 +13,14 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from nirantar.api.deps import Services, require, services, tenant_conn
+from nirantar.api.deps import ReadTransaction, Services, authorized_transaction, read_transaction, services, tenant_conn
 from nirantar.checkout import service as checkouts
 from nirantar.core.money import Money
-from nirantar.db.session import tenant_tx
 from nirantar.security.rbac import Permission, Principal
 
 MAX_CLOCK_SKEW = timedelta(minutes=10)
@@ -56,8 +55,13 @@ class CheckoutEventIn(BaseModel):
 
 def mount(app: FastAPI) -> None:
     @app.post("/v1/checkout/events")
-    def checkout_event(body: CheckoutEventIn, p: Principal = Depends(require(Permission.CHECKOUT_INGEST)),
+    def checkout_event(body: CheckoutEventIn, authorization: str = Header(default=""),
+                       x_nirantar_tenant: str = Header(default=""),
                        s: Services = Depends(services)) -> dict[str, Any]:
+        with authorized_transaction(s, authorization, x_nirantar_tenant, Permission.CHECKOUT_INGEST) as (p, c):
+            return _record(body, p, c)
+
+    def _record(body: CheckoutEventIn, p: Principal, c: Connection) -> dict[str, Any]:
         now = datetime.now(UTC)
         at = body.at or now
         if at.tzinfo is None:
@@ -71,14 +75,15 @@ def mount(app: FastAPI) -> None:
             customer=checkouts.CheckoutCustomer(**body.customer.model_dump()) if body.customer else None,
             failure_code=body.failure_code, provider=body.provider, provider_order_id=body.provider_order_id)
         try:
-            with tenant_tx(p.tenant_id, s.engine) as c:
-                return checkouts.record_event(c, p.tenant_id, ev, now)
+            return checkouts.record_event(c, p.tenant_id, ev, now)
         except checkouts.CheckoutError as exc:
             raise HTTPException(422, str(exc)) from exc
 
     @app.get("/v1/checkout-recovery")
-    def checkout_recovery(days: int = Query(30, ge=1, le=365), c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
-        return checkouts.stats(c, datetime.now(UTC), days)
+    def checkout_recovery(days: int = Query(30, ge=1, le=365),
+                          tx: ReadTransaction = Depends(read_transaction)) -> dict[str, Any]:
+        with tx as (_, c):
+            return checkouts.stats(c, datetime.now(UTC), days)
 
     @app.get("/v1/checkout-sessions")
     def checkout_sessions(status: str | None = Query(None, pattern=r"^(open|paid|expired|stopped)$"),
@@ -104,7 +109,8 @@ def mount(app: FastAPI) -> None:
         if k is None:
             raise HTTPException(404, "no such checkout")
         events = [dict(r) for r in c.execute(text(
-            "SELECT event_id, type, at, payload FROM ops.checkout_events WHERE session_id=:s ORDER BY at"),
+            "SELECT event_id, type, at, payload FROM ops.checkout_events WHERE session_id=:s "
+            "ORDER BY at,received_at,event_id"),
             {"s": session_id}).mappings()]
         steps = [dict(r) for r in c.execute(text(
             "SELECT step, status, action_id, detail, created_at FROM ops.checkout_chases WHERE session_id=:s "

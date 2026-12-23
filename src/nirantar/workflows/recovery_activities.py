@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import Engine
 from temporalio import activity
 
-from nirantar.core.clock import FixedClock
+from nirantar.core.clock import FixedClock, SystemClock
 from nirantar.mcp.gateway import ToolGateway
 from nirantar.mcp.tools import AGENT_SCOPES, TOOLS
 from nirantar.payments.providers.resolver import provider_for
@@ -35,7 +35,7 @@ class RecoveryActivities:
 
     @activity.defn(name="rb_execute")
     def rb_execute(self, step: BatchStep) -> dict[str, Any]:
-        now = datetime.fromisoformat(step.now_iso)
+        now = max(datetime.fromisoformat(step.now_iso), SystemClock().now())
         gw = ToolGateway(self.d.engine, TOOLS, AGENT_SCOPES,
                          {"engine": self.d.engine, "comms": self.d.comms,
                           "provider": provider_for(self.d.provider, step.tenant_id)},

@@ -240,3 +240,47 @@ async def test_statement_pay_all_settles_every_invoice_oldest_first(app_engine: 
     with tenant_tx(t, app_engine) as c:
         assert c.execute(text("SELECT count(*) FROM billing.payment_allocations WHERE provider_payment_id=:p"),
                          {"p": p.provider_payment_id}).scalar_one() == 2
+
+
+async def test_after_downtime_only_the_current_step_goes_out(app_engine: Engine, b2b: dict[str, Any]) -> None:
+    """The worker was down for days: the ladder catches up by recording the stale steps as superseded, never by
+    sending a backlog of reminders back to back."""
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    m, t = b2b, b2b["tenant"]
+    today = datetime.now(UTC).date()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=m["app"]), base_url="http://t") as api:
+        r = await api.post("/v1/invoices", headers=m["owner"], json={
+            "customer_id": m["customer"], "number": "INV-LATE", "amount_rupees": 7_000,
+            "issued_on": (today - timedelta(days=30)).isoformat(),
+            "due_on": (today - timedelta(days=9)).isoformat()})               # overdue_2 (+7) is the current step
+        assert r.status_code == 200, r.text
+        inv = r.json()["invoice_id"]
+    with tenant_tx(t, app_engine) as c:
+        ev = EventEnvelope.model_validate(next(iter(c.execute(text(
+            "SELECT envelope FROM events.outbox WHERE event_type='invoice.issued'")).scalars())))
+
+    def steps() -> dict[str, str]:
+        with tenant_tx(t, app_engine) as c:
+            return dict(c.execute(text("SELECT step, status FROM ops.invoice_chases WHERE invoice_id=:i"),
+                                  {"i": inv}).all())
+
+    env = await WorkflowEnvironment.start_time_skipping()
+    try:
+        acts = ReceivablesActivities(ReceivablesDeps(app_engine, m["mock"], m["sink"]))
+        async with Worker(env.client, task_queue=QUEUE, workflows=[InvoiceChaseWorkflow], activities=acts.all(),
+                          activity_executor=ThreadPoolExecutor(4)):
+            bridge = EventBridge(app_engine, env.client, m["mock"], task_queue=QUEUE)
+            assert await bridge.handle(ev) == "started"
+            for _ in range(20):
+                if steps().get("overdue_2") in ("executed", "bundled"):
+                    break
+                await env.sleep(timedelta(hours=6))
+            s = steps()
+            assert {k: s[k] for k in ("reminder", "due", "overdue_1")} == {k: "skipped" for k in
+                                                                           ("reminder", "due", "overdue_1")}
+            assert s["overdue_2"] in ("executed", "bundled") and "final" not in s
+            assert len(m["sink"].messages) == 1                               # one message, not four
+    finally:
+        await env.shutdown()

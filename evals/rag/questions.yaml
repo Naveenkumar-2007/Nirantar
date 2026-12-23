@@ -36,3 +36,20 @@
   expect: [NIR-GOV-MAKER-CHECKER-001]
 - q: When does compensation for small value digital fraud start applying?
   expect: [IN-RBI-FRAUDCOMP-2027-001]
+# harder, business-owner phrasing (added 2026-10-21 after the B4 tour missed the TRAI rule for the first one)
+- q: Can we send a promotional WhatsApp offer to a customer who only agreed to service messages?
+  expect: [IN-TRAI-TCCCPR-DLT-001, NIR-GOV-CONSENT-001]
+- q: My customer revoked their UPI mandate, can I still charge them next month?
+  expect: [IN-NPCI-UPIAUTOPAY-LIFECYCLE-001, IN-RBI-EMANDATE-OPTOUT-001]
+- q: Is it okay to call a customer at 9:30 pm about a failed payment?
+  expect: [NIR-GOV-CONTACT-WINDOW-001, IN-RBI-RBC-RECOVERY-HOURS-001]
+- q: A customer was charged but the order failed, how fast must the money go back?
+  expect: [IN-RBI-TAT-FAILEDTXN-001]
+- q: Can our collection agent tell the customer's employer that they have not paid?
+  expect: [IN-RBI-RBC-RECOVERY-CONDUCT-001]
+- q: How long can we keep a customer's phone number after they stop using our service?
+  expect: [IN-GOI-DPDP-RETENTION-001]
+- q: Can we keep the customer's full card number to retry the payment later?
+  expect: [IN-RBI-CARD-DATASTORE-001]
+- q: Do we have to send a message after the auto-debit happens?
+  expect: [IN-RBI-EMANDATE-POSTDEBIT-001]

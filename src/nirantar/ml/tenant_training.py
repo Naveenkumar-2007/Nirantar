@@ -5,7 +5,7 @@
 3. Temporal split by prediction time: 60% train · 10% calibration · 10% selection · 20% test (all disjoint, in
    time order — calibration is never evaluated on the rows it was fitted on).
 4. Candidates: prior (cold start, the baseline), logistic regression, LightGBM — each learned model isotonic-
-   calibrated on the calibration window; the better on selection-window Brier is tested against the prior on the
+   calibrated on the calibration window. The best selection-window Brier candidate is tested against the prior on the
    untouched test window.
 5. Offline gates (ml/gates.yaml: m1_debit_failure_tenant) incl. "must beat the prior". Passed → registered in
    MLflow as `m1_debit_failure.<tenant>` and enters SHADOW (never decides until it proves itself live);
@@ -52,9 +52,17 @@ def registry_name(tenant_id: str, model: str = m1_tenant.MODEL_NAME) -> str:
 
 
 def temporal_split(ts: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    ts = ts.sort_values("as_of").reset_index(drop=True)
-    a, b, c = int(len(ts) * 0.6), int(len(ts) * 0.7), int(len(ts) * 0.8)
-    return {"train": ts.iloc[:a], "calibration": ts.iloc[a:b], "selection": ts.iloc[b:c], "test": ts.iloc[c:]}
+    ts = ts.sort_values("as_of", kind="stable").reset_index(drop=True)
+    # Keep simultaneous predictions together, including bulk merchant imports.
+    a, b, c = (int(ts.as_of.searchsorted(ts.as_of.iloc[int(len(ts) * fraction)])) if len(ts) else 0
+               for fraction in (0.6, 0.7, 0.8))
+    parts = {"train": ts.iloc[:a], "calibration": ts.iloc[a:b], "selection": ts.iloc[b:c], "test": ts.iloc[c:]}
+    if "label_known_at" in ts:
+        for name, end in zip(("train", "calibration", "selection"), (a, b, c), strict=True):
+            if end < len(ts):
+                window = parts[name]
+                parts[name] = window[window.label_known_at < ts.as_of.iloc[end]]
+    return parts
 
 
 def paired_brier_ci(y: np.ndarray, p_new: np.ndarray, p_old: np.ndarray, n_boot: int = 1000,
@@ -68,10 +76,33 @@ def paired_brier_ci(y: np.ndarray, p_new: np.ndarray, p_old: np.ndarray, n_boot:
 
 def _data_source(engine: Engine, tenant_id: str) -> str:
     with tenant_tx(tenant_id, engine) as c:
+        # The current registry has two provenance categories. Never promote test-mode history as merchant data.
+        if c.execute(text("SELECT 1 FROM core.provider_accounts WHERE tenant_id=:t "
+                          "AND (provider='mock' OR mode='test') LIMIT 1"),
+                     {"t": tenant_id}).first():
+            return "synthetic"
         s: Any = c.execute(text("SELECT settings FROM core.tenants WHERE tenant_id=:t"),
                            {"t": tenant_id}).scalar_one()
     s = s if isinstance(s, dict) else json.loads(s or "{}")
     return "synthetic" if s.get("synthetic") or s.get("demo") else "tenant"
+
+
+def training_gap(rows: pd.DataFrame, tenant_id: str, source: str, now: datetime) -> str | None:
+    """Reject mixed provenance, duplicate observations and invalid temporal anchors before fitting."""
+    required = ["tenant_id", "source", "cycle_id", "entity_id", "as_of", "due_at", "label", "feature_set"]
+    if not set(required).issubset(rows.columns) or rows[required].isna().any().any():
+        return "missing training metadata"
+    if not (rows.tenant_id.eq(tenant_id) & rows.source.eq(source) & rows.feature_set.eq(FEATURE_SET_ID)).all():
+        return "inconsistent training provenance"
+    if rows.cycle_id.duplicated().any() or not rows.label.isin([True, False]).all():
+        return "duplicate cycles or invalid labels"
+    if (not isinstance(rows.as_of.dtype, pd.DatetimeTZDtype)
+            or not isinstance(rows.due_at.dtype, pd.DatetimeTZDtype)
+            or (rows.as_of >= now).any() or (rows.as_of >= rows.due_at).any()):
+        return "invalid prediction time"
+    if rows.select_dtypes(include="number").isin([np.inf, -np.inf]).any().any():
+        return "nonfinite numeric input"
+    return None
 
 
 def train_m1(engine: Engine, lake: Lake, tenant_id: str, *, now: datetime,
@@ -91,9 +122,20 @@ def train_model(sp: Any, engine: Engine, lake: Lake, tenant_id: str, *, now: dat
         return TrainResult("not_ready", f"not enough data: {readiness['gaps'] if readiness else 'no report yet'}")
     source = _data_source(engine, tenant_id)
     ts = sp.build(lake, tenant_id, now, source)
+    if not ts.empty and (gap := training_gap(ts, tenant_id, source, now)):
+        return TrainResult("not_ready", gap)
     if ts.empty or ts.label.nunique() < 2:
         return TrainResult("not_ready", "training set empty or has a single class")
-    parts = temporal_split(ts)
+    if ("label_known_at" not in ts or not isinstance(ts.label_known_at.dtype, pd.DatetimeTZDtype)
+            or ts.label_known_at.isna().any() or (ts.label_known_at <= ts.as_of).any()):
+        return TrainResult("not_ready", "missing or invalid outcome observation times")
+    mature = ts[ts.label_known_at <= now]
+    parts = temporal_split(mature)
+    excluded = {"immature": len(ts) - len(mature), "overlap": len(mature) - sum(map(len, parts.values()))}
+    parts = {key: frame.drop(columns="label_known_at") for key, frame in parts.items()}
+    for name, window in parts.items():
+        if window.empty or window.label.nunique() < 2 or window.label.isna().any() or window.as_of.isna().any():
+            return TrainResult("not_ready", f"insufficient distinct times or labelled classes in {name} window")
     tr, ca, se, te = parts["train"], parts["calibration"], parts["selection"], parts["test"]
     y_tr, y_ca, y_se, y_te = (p.label.astype(int).to_numpy() for p in (tr, ca, se, te))
     x_cols = NUMERIC + CATEGORICAL
@@ -108,10 +150,14 @@ def train_model(sp: Any, engine: Engine, lake: Lake, tenant_id: str, *, now: dat
     logit = m1_tenant.Calibrated(m1_tenant.logit_model().fit(tr[x_cols], y_tr), "logit+isotonic").calibrate(ca, y_ca)
     gbm_base = m1_tenant.GBMModel().fit(tr, y_tr)
     gbm = m1_tenant.Calibrated(gbm_base, "lightgbm+isotonic").calibrate(ca, y_ca)
+    # Offer a low-variance alternative where deeper trees fit noisy customer history.
+    small = m1_tenant.GBMModel(n_estimators=60, num_leaves=4).fit(tr, y_tr)
+    candidates = {"logit": logit, "lightgbm": gbm, "lightgbm_small": m1_tenant.Calibrated(
+        small, "lightgbm_small+isotonic").calibrate(ca, y_ca)}
     valid = {name: classification_report(y_se, m.predict_proba(x(se))[:, 1])
-             for name, m in (("prior", prior), ("logit", logit), ("lightgbm", gbm))}
-    best_name = min(("logit", "lightgbm"), key=lambda n: valid[n]["brier"])
-    best: Any = gbm if best_name == "lightgbm" else logit
+             for name, m in {"prior": prior, **candidates}.items()}
+    best_name = min(candidates, key=lambda n: valid[n]["brier"])
+    best = candidates[best_name]
     p_best, p_prior = best.predict_proba(x(te))[:, 1], prior.predict_proba(x(te))[:, 1]
     metrics = {**classification_report(y_te, p_best), "test_positives": float(y_te.sum())}
     baseline: dict[str, Any] = {**classification_report(y_te, p_prior),
@@ -120,14 +166,14 @@ def train_model(sp: Any, engine: Engine, lake: Lake, tenant_id: str, *, now: dat
     passed, failures = registry.evaluate_gates(sp.gates_key, metrics, baseline)
     if passed and hi >= 0:
         passed, failures = False, [*failures, f"Brier gain over prior not significant (95% CI {lo:.4f}..{hi:.4f})"]
-    training = {"rows": {k: len(v) for k, v in parts.items()},
+    training = {"rows": {k: len(v) for k, v in parts.items()}, "excluded": excluded,
                 "positives": {k: int(v.label.sum()) for k, v in parts.items()},
                 "window": {k: [str(v.as_of.min()), str(v.as_of.max())] for k, v in parts.items()},
                 "validation": valid, "selected": best_name, "brier_vs_prior": [diff, lo, hi],
                 "lake_snapshot": lake.snapshot_info(sp.training_table), "data_source": source,
                 "evidence": sp.growth(rep) if rep else 0}
-    if best_name == "lightgbm":
-        training["importance"] = dict(list(gbm_base.importance().items())[:10])
+    if isinstance(best.base, m1_tenant.GBMModel):
+        training["importance"] = dict(list(best.base.importance().items())[:10])
 
     version = None
     if passed:
@@ -187,14 +233,15 @@ def should_train(engine: Engine, lake: Lake, tenant_id: str,
         last = c.execute(text("SELECT stage, trained_at, training FROM ai.model_versions WHERE tenant_id=:t AND "
                               "model_name=:m AND feature_set=:fs ORDER BY trained_at DESC LIMIT 1"),
                          {"t": tenant_id, "m": sp.name, "fs": FEATURE_SET_ID}).one_or_none()
-        mon = c.execute(text("SELECT report FROM ai.model_monitoring WHERE tenant_id=:t AND model_name=:m "
+        mon = c.execute(text("SELECT report,computed_at FROM ai.model_monitoring WHERE tenant_id=:t AND model_name=:m "
                              "ORDER BY computed_at DESC LIMIT 1"), {"t": tenant_id, "m": sp.name}
-                        ).scalar_one_or_none()
+        ).one_or_none()
     if last is None:
         return True, "first model for this feature set"
-    mon = mon if isinstance(mon, dict) or mon is None else json.loads(mon)
-    if mon and mon.get("retrain") and str(mon.get("computed_at", "")) > str(last.trained_at):
-        return True, "monitoring: " + "; ".join(mon.get("triggers", []))
+    if mon is not None and mon.computed_at > last.trained_at:
+        report = mon.report if isinstance(mon.report, dict) else json.loads(mon.report)
+        if report.get("retrain"):
+            return True, "monitoring: " + "; ".join(report.get("triggers", []))
     training = last.training if isinstance(last.training, dict) else json.loads(last.training)
     before = training.get("evidence") or sum(training["rows"].values())
     grown = sp.growth(rep) / max(1, before) - 1

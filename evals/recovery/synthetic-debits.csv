@@ -1,0 +1,11 @@
+debit_key,event_key,occurred_at,status,principal_minor,amount_minor,currency
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1,2025-01-01T00:00:00Z,failed,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2,2025-01-03T00:00:00Z,failed,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2,2025-01-03T00:00:00Z,failed,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb3,2025-01-01T00:00:00Z,failed,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb4,2025-01-02T00:00:00Z,captured,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb5,2025-01-02T00:00:00Z,failed,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb6,2025-01-04T00:00:00Z,captured,50000,20000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb7,2025-01-29T00:00:00Z,failed,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb8,2025-01-01T00:00:00Z,failed,50000,50000,INR
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb9,2025-01-21T00:00:00Z,captured,50000,50000,INR

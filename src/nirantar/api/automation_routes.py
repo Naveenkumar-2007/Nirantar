@@ -69,17 +69,27 @@ def mount(app: FastAPI) -> None:
         """A customer paid twice for one charge (ADR-0031): a finance approver refunds the duplicate. Idempotent at
         the provider and in the ledger; audited."""
         from fastapi import HTTPException
+        from sqlalchemy import text
 
+        from nirantar.payments.domain import ProviderError
         from nirantar.payments.provider_retry import refund_overpayment
-        from nirantar.payments.providers.resolver import provider_for
+        from nirantar.payments.providers.resolver import ProviderResolver, provider_for
 
         now = datetime.now(UTC)
         actor = f"{p.kind}:{p.principal_id}"
         try:
             with tenant_tx(p.tenant_id, s.engine) as c:
-                out = refund_overpayment(c, p.tenant_id, case_id, provider_for(s.provider, p.tenant_id), actor, now)
+                name = c.scalar(text("SELECT summary->>'provider' FROM ops.cases WHERE tenant_id=:t "
+                                     "AND case_id=:id AND kind='overpayment'"), {"t": p.tenant_id, "id": case_id})
+                if not name:
+                    raise HTTPException(404, "overpayment not found")
+                adapter = provider_for(s.provider or ProviderResolver(s.engine), p.tenant_id, name)
+                out = refund_overpayment(c, p.tenant_id, case_id, adapter, actor, now)
+                event = "overpayment.refunded" if out["status"] == "refunded" else "overpayment.refund_checked"
                 AuditChain(SqlAuditStore(c), FixedClock(now)).append(
-                    p.tenant_id, actor, "overpayment.refunded", {"case_id": case_id, "reason": body.reason, **out})
+                    p.tenant_id, actor, event, {"case_id": case_id, "reason": body.reason, **out})
+        except ProviderError as exc:
+            raise HTTPException(502, "refund requires provider reconciliation") from exc
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         return out

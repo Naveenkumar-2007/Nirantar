@@ -93,5 +93,14 @@ class ReceivablesActivities:
             record_step(c, step.tenant_id, step.invoice_id, step.step, status, r.action_id, detail, now)
         return {"status": status, **detail}
 
+    @activity.defn(name="invoice_skip")
+    def invoice_skip(self, step: InvoiceStep) -> dict[str, Any]:
+        """A ladder step that became stale (a later one is already due) is recorded, never sent late."""
+        now = datetime.fromisoformat(step.now_iso)
+        detail = {"reason": "superseded: a later step was already due (catching up after downtime)"}
+        with tenant_tx(step.tenant_id, self.d.engine) as c:
+            record_step(c, step.tenant_id, step.invoice_id, step.step, "skipped", None, detail, now)
+        return {"status": "skipped", **detail}
+
     def all(self) -> list[Any]:
-        return [self.invoice_poll, self.invoice_step]
+        return [self.invoice_poll, self.invoice_step, self.invoice_skip]

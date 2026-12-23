@@ -14,10 +14,13 @@ import signal
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 from sqlalchemy import Engine, create_engine
+
+from nirantar.core.build import identity
 
 log = structlog.get_logger("services")
 STALE_AFTER_S = 60.0
@@ -73,7 +76,7 @@ async def supervise(svc: Services, name: str, body: Callable[[Component], Awaita
             raise
         except Exception as exc:  # restart this component; the others keep running
             comp.running, comp.restarts = False, comp.restarts + 1
-            comp.last_error = f"{type(exc).__name__}: {exc}"[:300]
+            comp.last_error = type(exc).__name__
             log.warning("component_restart", component=name, error=comp.last_error, backoff_s=backoff)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=backoff)
@@ -116,18 +119,50 @@ async def worker_loop(comp: Component, stop: asyncio.Event, worker: Any) -> None
         await worker.shutdown()
 
 
-def health_app(svc: Services) -> Any:
+def health_app(svc: Services, watchdog: Any = None) -> Any:
     from fastapi import FastAPI
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, PlainTextResponse
 
     app = FastAPI(title="nirantar-services", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.get("/version")
+    def version() -> dict[str, str]:
+        return identity("nirantar-services")
 
     @app.get("/health")
     def health() -> JSONResponse:
         ok, body = svc.health()
         return JSONResponse(body, status_code=200 if ok else 503)
 
+    if watchdog is not None:
+        @app.get("/metrics")
+        def metrics() -> PlainTextResponse:
+            return PlainTextResponse(watchdog.prometheus(), media_type="text/plain; version=0.0.4")
+
+        @app.get("/ops/health")
+        def ops_health() -> JSONResponse:
+            red = [r for r in watchdog.last if r["red"]]
+            stale = watchdog.checked_at is None or (datetime.now(UTC) - watchdog.checked_at).total_seconds() > 900
+            unhealthy = stale or any(r["severity"] == "critical" for r in red)
+            return JSONResponse({"checked_at": watchdog.checked_at.isoformat() if watchdog.checked_at else None,
+                                 "stale": stale, "pending_alerts": len(watchdog.pending),
+                                 "delivery_failures": watchdog.delivery_failures,
+                                 "red": red, "checks": watchdog.last},
+                                status_code=503 if unhealthy else 200)
+
     return app
+
+
+async def watchdog_loop(comp: Component, stop: asyncio.Event, watchdog: Any, every_s: float) -> None:
+    while not stop.is_set():
+        await asyncio.to_thread(watchdog.run_once)
+        waited = 0.0
+        while waited < every_s and not stop.is_set():      # heartbeat while waiting, or /health calls it dead
+            comp.beat()
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=5)
+            except TimeoutError:
+                waited += 5
 
 
 async def main() -> None:
@@ -176,7 +211,10 @@ async def main() -> None:
 
     comms = default_comms(engine)
     llm = LLMGateway.from_env()
-    client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
+    client = await Client.connect(
+        os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"),
+        namespace=os.environ.get("TEMPORAL_NAMESPACE", "default"),
+    )
     from sqlalchemy import create_engine as _create_engine
 
     owner = _create_engine(os.environ.get(
@@ -202,14 +240,24 @@ async def main() -> None:
         await relay_loop(c, stop, relay_eng, relay_producer, svc.stats["relay"])
 
     async def run_bridge(c: Component) -> None:
-        await runner.run_kafka(stop, heartbeat=c.beat)
+        await runner.run_kafka(
+            stop, group_id=os.environ.get("NIRANTAR_BRIDGE_GROUP", "nirantar-event-bridge"), heartbeat=c.beat)
 
-    server = uvicorn.Server(uvicorn.Config(health_app(svc), host="127.0.0.1",
+    from nirantar.ops.watchdog import Watchdog
+
+    watchdog = Watchdog(owner)
+    every = float(os.environ.get("NIRANTAR_WATCHDOG_EVERY_S", "300"))
+
+    async def run_watchdog(c: Component) -> None:
+        await watchdog_loop(c, stop, watchdog, every)
+
+    server = uvicorn.Server(uvicorn.Config(health_app(svc, watchdog), host="127.0.0.1",
                                            port=int(os.environ.get("NIRANTAR_SERVICES_PORT", "18090")),
                                            log_level="warning"))
     tasks = [asyncio.create_task(supervise(svc, "worker", run_worker, stop)),
              asyncio.create_task(supervise(svc, "relay", run_relay, stop)),
              asyncio.create_task(supervise(svc, "event_bridge", run_bridge, stop)),
+             asyncio.create_task(supervise(svc, "watchdog", run_watchdog, stop)),
              asyncio.create_task(server.serve())]
     try:
         await stop.wait()

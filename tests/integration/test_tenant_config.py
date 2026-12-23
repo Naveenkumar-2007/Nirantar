@@ -199,16 +199,19 @@ def test_runtime_uses_prior_until_learned_and_records_the_source(app_engine: Eng
             c.execute(text("DELETE FROM config.learned_params WHERE tenant_id=:t"), {"t": t})
 
 
-def test_effects_are_learned_from_real_db_outcomes(app_engine: Engine) -> None:
+def test_effects_are_learned_from_real_db_outcomes(app_engine: Engine, monkeypatch) -> None:
     """Runs the production SQL (assignment + exposure + failed payment reason → category) on enough outcomes."""
     import random
 
     t, rng = new_id("ten"), random.Random(11)
     with tenant_tx(t, app_engine) as c:
-        create_tenant(c, t, "Learner Co", {"segments": ["subscription"]})
+        create_tenant(c, t, "Learner Co", {"segments": ["subscription"], "synthetic": True})
         settings.update(c, t, "experiments", {"holdout_bp": 3000, "holdout_opt_in": False}, actor="user:a",
                         reason="big holdout for the test", now=NOW, expected_version=0)
-        exp = experiments.create_experiment(c, t, "learn", {"treatment": 7000})
+        # Assignment also depends on the experiment ID. Freeze both sources of fixture randomness.
+        with monkeypatch.context() as patch:
+            patch.setattr(experiments, "new_id", lambda _: "exp_fixed_learning_fixture")
+            exp = experiments.create_experiment(c, t, "learn", {"treatment": 7000})
         for i in range(400):
             cust, debit = f"cus_{i}", f"deb_{i}"
             arm = experiments.assign(c, t, exp, cust, NOW)
@@ -218,10 +221,21 @@ def test_effects_are_learned_from_real_db_outcomes(app_engine: Engine) -> None:
             else:
                 experiments.log_exposure(c, t, exp, cust, "whatsapp" if contacted else "none", None, NOW)
             c.execute(text("INSERT INTO billing.payments (tenant_id, payment_id, provider, provider_payment_id, debit_id, "
-                           "customer_id, amount_minor, status, error_code, error_reason) VALUES (:t, :p, 'mock', :p, :d, "
-                           ":c, 99900, 'failed', 'BAD_REQUEST_ERROR', 'insufficient_funds')"),
-                      {"t": t, "p": f"pay_{i}", "d": debit, "c": cust})
+                           "customer_id, amount_minor, status, error_code, error_reason, provider_created_at) "
+                           "VALUES (:t, :p, 'mock', :p, :d, :c, 99900, 'failed', 'BAD_REQUEST_ERROR', "
+                           "'insufficient_funds', CAST(:now AS timestamptz) - interval '1 hour')"),
+                      {"t": t, "p": f"pay_{i}", "d": debit, "c": cust, "now": NOW})
             recovered = rng.random() < (0.30 + (0.25 if contacted else 0.0))
+            c.execute(text("INSERT INTO billing.customers (tenant_id,customer_id) VALUES (:t,:c)"), {"t": t, "c": cust})
+            sub = create_subscription(c, t, cust, "mock", None, Money.of("999"))
+            params = {"t": t, "d": debit, "s": sub, "c": cust, "n": NOW,
+                      "status": "succeeded" if recovered else "failed", "p": f"paid_{i}" if recovered else None}
+            c.execute(text("INSERT INTO billing.debits (tenant_id,debit_id,subscription_id,customer_id,scheduled_for,"
+                           "amount_minor,status,provider_payment_id) VALUES (:t,:d,:s,:c,:n,99900,:status,:p)"), params)
+            if recovered:
+                c.execute(text("INSERT INTO billing.payments (tenant_id,payment_id,provider,provider_payment_id,"
+                               "debit_id,customer_id,amount_minor,status,capture_observed_at) "
+                               "VALUES (:t,:p,'mock',:p,:d,:c,99900,'captured',:n)"), params)
             experiments.record_outcome(c, t, exp, cust, debit, "recovered" if recovered else "unrecovered",
                                        99_900 if recovered else 0, True, NOW)
         out = learning.refresh(c, t, NOW)
@@ -233,6 +247,17 @@ def test_effects_are_learned_from_real_db_outcomes(app_engine: Engine) -> None:
         assert 0.06 < eff < 0.4                                         # moved from the 0.06 prior towards 0.25
         src = runtime.load(c, t).sources["effects"]
         assert src == f"learned:v{out['effects']['version']} (1/{len(CATEGORIES)} categories)"
+        # Reversing provider chronology excludes the positive labels even when amounts match.
+        with c.begin_nested() as scenario:
+            c.execute(text("UPDATE billing.payments SET provider_created_at=CAST(:now AS timestamptz) "
+                           "+ interval '1 hour' WHERE tenant_id=:t AND status='failed'"), {"t": t, "now": NOW})
+            late = learning.effect_rows(c, t)
+            assert late and all(not row["recovered"] for row in late)
+            scenario.rollback()
+        # The label and assignment are unchanged, but conflicting provider evidence must leave the training set.
+        c.execute(text("UPDATE billing.payments SET amount_minor=1 WHERE tenant_id=:t AND status='captured'"), {"t": t})
+        remaining = learning.effect_rows(c, t)
+        assert remaining and all(not row["recovered"] for row in remaining)
 
 
 def test_no_op_and_duplicate_proposals_are_refused(app_engine: Engine, tenant: dict[str, Any]) -> None:

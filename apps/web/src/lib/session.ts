@@ -13,6 +13,7 @@ export type Session = {
   accessToken: string;
   expiresAt: number;            // epoch seconds
   sub: string;
+  issuer?: string;
   name?: string;
   email?: string;
   tenant?: string;              // the business the user is acting in

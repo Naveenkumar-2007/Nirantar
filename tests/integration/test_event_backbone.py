@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.engine import make_url
 
 from nirantar.contracts.events import EventEnvelope, make_event
 from nirantar.core.ids import new_id
@@ -13,7 +15,7 @@ from nirantar.db.session import tenant_tx
 from nirantar.db.stores import Outbox
 from nirantar.events import kafka_topic
 from nirantar.events.consumer import ProcessResult, SeenStore, process_message
-from nirantar.events.relay import KafkaProducer, relay_engine, relay_once
+from nirantar.events.relay import DEFAULT_RELAY_URL, KafkaProducer, relay_once
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 9, 28, 10, tzinfo=UTC)
@@ -29,7 +31,9 @@ def _kafka_up() -> bool:
         return False
 
 
-def test_outbox_relay_publishes_exactly_the_committed_events(app_engine: Engine) -> None:
+def test_outbox_relay_publishes_exactly_the_committed_events(
+    app_engine: Engine, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     if not _kafka_up():
         pytest.skip("Redpanda not reachable")
     from confluent_kafka import Consumer
@@ -52,41 +56,47 @@ def test_outbox_relay_publishes_exactly_the_committed_events(app_engine: Engine)
         Outbox(c).add(ghost)
         raise RuntimeError("simulated failure after state change")
 
+    monkeypatch.setenv("NIRANTAR_KAFKA_TOPIC_PREFIX", new_id("relay"))
     consumer = Consumer(
         {"bootstrap.servers": "localhost:19092", "group.id": new_id("grp"), "auto.offset.reset": "earliest"}
     )
     consumer.subscribe([kafka_topic("payment")])
-    eng = relay_engine()
-    producer = KafkaProducer()
-    # Other tests/demo seeding may have left a backlog: drain until OUR event is marked published.
-    for _ in range(500):
-        relay_once(eng, producer, batch_size=500)
+    relay_url = make_url(os.environ.get("RELAY_DATABASE_URL", DEFAULT_RELAY_URL)).set(database=app_engine.url.database)
+    eng = create_engine(relay_url)
+    class LostAcknowledgement(KafkaProducer):
+        def flush(self, timeout: float) -> int:
+            # Deliver to the real local broker, then simulate losing its acknowledgement.
+            assert super().flush(timeout) == 0
+            return 1
+
+    try:
+        with pytest.raises(RuntimeError, match="flush timed out"):
+            relay_once(eng, LostAcknowledgement("localhost:19092"), tenant_id=tenant)
         with eng.begin() as c:
-            done = c.execute(text("SELECT published_at IS NOT NULL FROM events.outbox WHERE event_id = :e"),
-                             {"e": evt.event_id}).scalar_one()
-        if done:
-            break
-    assert done, "relay never published the committed event"
+            assert c.execute(text("SELECT published_at FROM events.outbox WHERE tenant_id=:t AND event_id=:e"),
+                             {"t": tenant, "e": evt.event_id}).scalar_one() is None
+        producer = KafkaProducer("localhost:19092")
+        assert relay_once(eng, producer, tenant_id=tenant) == 1
+        assert relay_once(eng, producer, tenant_id=tenant) == 0
 
-    found: dict[str, EventEnvelope] = {}
-    deadline = time.time() + 120
-    while time.time() < deadline and evt.event_id not in found:
-        msg = consumer.poll(1.0)
-        if msg is None or msg.error():
-            continue
-        env = EventEnvelope.model_validate(json.loads(msg.value()))
-        found[env.event_id] = env
-    consumer.close()
-    assert evt.event_id in found
-    assert found[evt.event_id].payload_sha256 == evt.payload_sha256
-    assert ghost.event_id not in found
-
-    with eng.begin() as c:
-        pending = c.execute(
-            text("SELECT count(*) FROM events.outbox WHERE event_id = :e AND published_at IS NULL"),
-            {"e": evt.event_id},
-        ).scalar_one()
-    assert pending == 0
+        found: list[EventEnvelope] = []
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and len(found) < 2:
+            msg = consumer.poll(1.0)
+            if msg is None or msg.error():
+                continue
+            found.append(EventEnvelope.model_validate(json.loads(msg.value())))
+        assert [item.event_id for item in found] == [evt.event_id, evt.event_id]
+        assert all(item.payload_sha256 == evt.payload_sha256 for item in found)
+        assert all(item.event_id != ghost.event_id for item in found)
+        handled: list[str] = []
+        seen, result = SeenStore(), ProcessResult()
+        for item in found:
+            process_message(item.model_dump_json().encode(), lambda e: handled.append(e.event_id), seen, result)
+        assert handled == [evt.event_id] and result.duplicates == 1
+    finally:
+        consumer.close()
+        eng.dispose()
 
 
 def test_consumer_dedupes_and_dead_letters() -> None:

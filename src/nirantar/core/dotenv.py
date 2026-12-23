@@ -9,7 +9,7 @@ ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
 
 def load_dotenv(path: Path = ROOT_ENV) -> None:
-    if not path.exists():
+    if os.environ.get("NIRANTAR_NO_DOTENV") == "1" or not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import Engine, create_engine, text
 from temporalio import activity
 
+from nirantar.core.payment_mode import payment_mode
 from nirantar.db.session import tenant_tx
 from nirantar.payments.domain import ProviderAuthError, ProviderError
 from nirantar.payments.processing import process_raw_event
@@ -116,25 +117,45 @@ class PlatformActivities:
 
     @activity.defn(name="sweep_reconcile_tenant")
     def sweep_reconcile_tenant(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from nirantar.payments.setu_store import purge_expired
+
         tenant = payload["tenant_id"]
-        try:
-            provider = provider_for(self.d.provider, tenant)
-        except (ProviderNotConfigured, ValueError) as exc:
-            return {"tenant_id": tenant, "skipped": str(exc)[:200]}
         now = datetime.now(UTC)
-        try:
-            report = reconcile_open_debits(self.d.engine, provider, tenant,
-                                           stale_after=timedelta(minutes=int(payload["stale_minutes"])))
+        with tenant_tx(tenant, self.d.engine) as c:
+            purge_expired(c, tenant, now)
+            providers = c.scalars(text("SELECT DISTINCT provider FROM core.provider_accounts "
+                                       "WHERE tenant_id=:t AND mode=:mode ORDER BY provider"),
+                                  {"t": tenant, "mode": payment_mode()}).all()
+        changed = processed = errors = 0
+        for name in providers:
+            try:
+                provider = provider_for(self.d.provider, tenant, name)
+                if provider.name != name:
+                    raise ProviderNotConfigured("wrong provider for account")
+            except (ProviderNotConfigured, ProviderError, ValueError):
+                errors += 1
+                continue
+            try:
+                report = reconcile_open_debits(self.d.engine, provider, tenant,
+                                               stale_after=timedelta(minutes=int(payload["stale_minutes"])))
+                changed += report.changed
+                errors += len(report.errors)
+            except ProviderError:
+                errors += 1
             with tenant_tx(tenant, self.d.engine) as c:
-                stuck = [r[0] for r in c.execute(text(
-                    "SELECT raw_event_id FROM ingest.provider_events WHERE tenant_id=:t AND status='received' "
-                    "AND signature_valid AND received_at < :cut ORDER BY received_at LIMIT 200"),
-                    {"t": tenant, "cut": now - RETRY_RAW_AFTER})]
+                stuck = c.scalars(text(
+                    "SELECT raw_event_id FROM ingest.provider_events WHERE tenant_id=:t AND provider=:p "
+                    "AND status='received' AND signature_valid AND received_at < :cut "
+                    "ORDER BY received_at LIMIT 200"), {"t": tenant, "p": name, "cut": now - RETRY_RAW_AFTER}).all()
             for raw in stuck:
-                process_raw_event(self.d.engine, provider, tenant, raw)
-            return {"tenant_id": tenant, "debits_changed": report.changed, "events_reprocessed": len(stuck)}
-        except ProviderError as exc:      # one tenant's provider outage must not stop the sweep
-            return {"tenant_id": tenant, "error": f"{type(exc).__name__}: {exc}"[:200]}
+                try:
+                    outcome = process_raw_event(self.d.engine, provider, tenant, raw)
+                    processed += int(outcome.status == "processed")
+                    errors += int(outcome.status in ("retry", "dead"))
+                except ProviderError:
+                    errors += 1
+        return {"tenant_id": tenant, "debits_changed": changed, "events_reprocessed": processed,
+                "error": f"{errors} reconciliation errors" if errors else None}
 
     def all(self) -> list[Any]:
         return [self.onboarding_mark, self.onboarding_verify_provider, self.onboarding_import_history,

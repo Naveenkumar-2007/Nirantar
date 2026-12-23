@@ -9,8 +9,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from datetime import datetime, time
+from datetime import UTC, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -93,21 +94,50 @@ def handoff_request(loan_id: str, dpd: int, emi_minor: int, grid: list[str], ptp
             "rules": ["no third-party contact", "disclose agent identity", "log every attempt"]}
 
 
-def record_agency_attempt(conn: Connection, tenant_id: str, task_id: str, customer_id: str, attempt: dict[str, Any]
+def record_agency_attempt(conn: Connection, tenant_id: str, me: str, msg: SignedMessage, now: datetime
                           ) -> dict[str, Any]:
-    """Validate an agency's reported contact attempt against the lender's rules and log it."""
-    at = datetime.fromisoformat(attempt["at"])
+    """Authenticate and log an attempt for the customer bound by the lender at task creation."""
+    task_id = msg.task_id
+    card = accept(conn, tenant_id, me, msg, now)
+    customer_id = conn.execute(text(
+        "SELECT request->>'customer_id' FROM ops.a2a_tasks WHERE tenant_id=:t AND task_id=:id "
+        "AND skill='collections.agency_handoff' AND direction='outbound' AND state='working' "
+        "AND counterparty=:sender FOR UPDATE"),
+        {"t": tenant_id, "id": task_id, "sender": msg.sender}).scalar_one_or_none()
+    if (not customer_id or msg.kind != "task.update" or "collections.work_case" not in card.skills):
+        raise A2AError("agency attempt requires an assigned active handoff")
+    attempt = msg.body.get("attempt")
+    if not isinstance(attempt, dict) or attempt.get("customer_id", customer_id) != customer_id:
+        raise A2AError("invalid agency attempt")
+    try:
+        at = datetime.fromisoformat(attempt["at"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise A2AError("invalid attempt timestamp") from exc
+    channel = attempt.get("channel")
+    outcome = attempt.get("outcome", "attempted")
+    if (at.tzinfo is None or at > now or channel not in ("voice", "sms", "whatsapp", "email")
+            or outcome not in ("attempted", "ptp", "failed", "no_answer", "reached")):
+        raise A2AError("invalid attempt time, channel or outcome")
     local = at.astimezone(ZoneInfo("Asia/Kolkata")).time()
     violations = []
     if not (RECOVERY_WINDOW[0] <= local < RECOVERY_WINDOW[1]):
         violations.append("IN-RBI-RBC-RECOVERY-HOURS-001")
-    if attempt.get("contacted_party", "borrower") != "borrower":
+    if attempt.get("contacted_party") != "borrower":
         violations.append("IN-RBI-RBC-RECOVERY-CONDUCT-001")
-    conn.execute(text("INSERT INTO ops.contacts (tenant_id, contact_id, customer_id, channel, purpose, status, at) "
-                      "VALUES (:t, :c, :cu, :ch, 'recovery', :s, :at)"),
-                 {"t": tenant_id, "c": new_id("cnt"), "cu": customer_id, "ch": attempt.get("channel", "voice"),
-                  "s": "violation" if violations else attempt.get("outcome", "attempted"), "at": at})
-    return {"task_id": task_id, "violations": violations, "logged": True}
+    # Re-signing a delivery creates a fresh nonce, but is still the same real-world contact.
+    identity = json.dumps([task_id, channel, at.astimezone(UTC).isoformat()])
+    contact = "cnt_a2a_" + hashlib.sha256(identity.encode()).hexdigest()
+    status = "violation" if violations else outcome
+    params = {"t": tenant_id, "c": contact, "cu": customer_id, "ch": channel, "s": status, "at": at}
+    logged = conn.execute(text(
+        "INSERT INTO ops.contacts (tenant_id, contact_id, customer_id, channel, purpose, status, at) "
+        "VALUES (:t, :c, :cu, :ch, 'recovery', :s, :at) ON CONFLICT (tenant_id, contact_id) DO NOTHING "
+        "RETURNING contact_id"), params).first() is not None
+    if not logged and not conn.execute(text(
+            "SELECT 1 FROM ops.contacts WHERE tenant_id=:t AND contact_id=:c AND customer_id=:cu AND status=:s"),
+            params).first():
+        raise A2AError("conflicting agency contact report")
+    return {"task_id": task_id, "contact_id": contact, "violations": violations, "logged": logged}
 
 
 # ---------------------------------------------------------------- skill 2: customer's agent (inbound)

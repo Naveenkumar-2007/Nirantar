@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import Engine, text
@@ -30,14 +32,53 @@ def test_predictions_are_persisted_with_version_and_feature_hash(app_engine: Eng
     assert len(preds) == len(stored) == 5
     assert all(0 < p.score < 1 for p in preds)
     assert {s.model_version for s in stored} == {"test-1"}
+    invalid_batches = [[[0.5, 0.5]] * 4, [[0.5]] * 5]
+    for last in ([0.5, float("nan")], [-1.0, 2.0], [0.5, 0.6]):
+        invalid_batches.append([[0.5, 0.5]] * 4 + [last])
+    with tenant_tx(t, app_engine) as c:
+        for invalid in invalid_batches:
+            broken = Mock()
+            broken.predict_proba.return_value = invalid
+            with pytest.raises(ValueError, match="invalid binary probabilities"):
+                Predictor(broken, m1.MODEL_NAME, "invalid").predict_and_log(c, t, rows, "debit_id", datetime.now(UTC))
+        assert c.scalar(text("SELECT count(*) FROM ai.predictions")) == 5
     with pytest.raises(ValueError, match="serving contract"):
         with tenant_tx(t, app_engine) as c:
             predictor.predict_and_log(c, t, rows.drop(columns=["bank_td_rate_24h"]), "debit_id", datetime.now(UTC))
 
 
-def test_champion_loads_from_registry_when_trained() -> None:
+def test_champion_loads_from_registry_when_trained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A promotion between resolving and downloading must not mislabel a prediction."""
+    import mlflow
+    from sklearn.dummy import DummyClassifier
+
+    from nirantar.ml import registry
+
+    previous = mlflow.get_tracking_uri(), mlflow.get_registry_uri()
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'registry.db').as_posix()}")
     try:
-        predictor = Predictor.from_registry(m1.MODEL_NAME)
-    except Exception as exc:  # registry not populated in a fresh checkout
-        pytest.skip(f"no champion registered yet (run nirantar.ml.pipelines): {type(exc).__name__}")
-    assert predictor.model_version
+        registry.configure()
+        client = mlflow.tracking.MlflowClient()
+        name = m1.MODEL_NAME
+        client.create_registered_model(name)
+        versions = []
+        for label in (0, 1):
+            model = DummyClassifier(strategy="constant", constant=label).fit([[0], [1]], [0, 1])
+            path = tmp_path / f"classifier-{label}"
+            mlflow.sklearn.save_model(model, str(path), pip_requirements=[])
+            versions.append(str(client.create_model_version(name, path.as_uri()).version))
+        registry.promote(name, versions[0])
+        load = mlflow.sklearn.load_model
+
+        def load_during_promotion(uri: str) -> object:
+            registry.promote(name, versions[1])
+            return load(uri)
+
+        monkeypatch.setattr(mlflow.sklearn, "load_model", load_during_promotion)
+        for version, label in zip(versions, (0, 1), strict=True):
+            predictor = Predictor.from_registry(name)
+            assert predictor.model_version == version
+            assert predictor.model.predict([[0]]).tolist() == [label]
+    finally:
+        mlflow.set_tracking_uri(previous[0])
+        mlflow.set_registry_uri(previous[1])

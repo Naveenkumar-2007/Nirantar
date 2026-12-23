@@ -53,6 +53,22 @@ def test_metrics_sanity() -> None:
     assert qini_auc(y, t, x) > qini_auc(y, t, -x)
 
 
+@pytest.mark.parametrize("metric", ["auc", "ece", "brier", "pr_auc"])
+def test_invalid_metric_blocks_promotion(metric: str) -> None:
+    advanced = {"auc": 0.8, "ece": 0.01, "pr_auc": 0.5, "brier": 0.1}
+    baseline = {"pr_auc": 0.4, "brier": 0.2}
+    for values in (advanced, baseline):
+        if metric not in values:
+            continue
+        original = values.pop(metric)
+        for invalid in (None, np.nan, np.inf, -np.inf):
+            if invalid is not None:
+                values[metric] = invalid
+            passed, reasons = registry.evaluate_gates("m1_debit_failure", advanced, baseline)
+            assert not passed and metric in reasons[0]
+        values[metric] = original
+
+
 def test_gate_logic() -> None:
     ok, _ = registry.evaluate_gates("m1_debit_failure", {"auc": 0.8, "ece": 0.01, "pr_auc": 0.5, "brier": 0.1},
                                     {"pr_auc": 0.4, "brier": 0.2})

@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import Engine, text
 
 from nirantar.core.ids import new_id
+from nirantar.core.payment_mode import payment_mode
 from nirantar.data import bronze, gold, health, lifecycle, silver
 from nirantar.data.lake import Lake
 from nirantar.data.sources import BackfillSource, source_for_account
@@ -29,7 +30,8 @@ def provider_sources(engine: Engine, tenant_id: str) -> list[BackfillSource]:
     """Backfill sources for every connected provider that supports it (credentials via secret refs)."""
     with tenant_tx(tenant_id, engine) as c:
         accounts = c.execute(text("SELECT provider, secret_ref FROM core.provider_accounts WHERE tenant_id=:t "
-                                  "AND provider IN ('razorpay')"), {"t": tenant_id}).all()
+                                  "AND mode=:m AND provider IN ('razorpay')"),
+                             {"t": tenant_id, "m": payment_mode()}).all()
     return [source_for_account(a.provider, a.secret_ref, tenant_id, engine) for a in accounts]
 
 

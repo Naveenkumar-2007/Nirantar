@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import Engine, text
 
 from nirantar.core.clock import Clock, SystemClock
+from nirantar.core.payment_mode import payment_mode
 from nirantar.db.session import tenant_tx
 from nirantar.payments.domain import Capability, PaymentProvider, ProviderError
 from nirantar.payments.processing import apply_payment
@@ -47,8 +48,9 @@ def reconcile_window(engine: Engine, provider: PaymentProvider, tenant_id: str, 
             report.changed += 1
             report.events.append(outcome.event_type)
     with tenant_tx(tenant_id, engine) as c:
-        c.execute(text("UPDATE core.provider_accounts SET last_reconciled_at=:n WHERE tenant_id=:t AND provider=:p"),
-                  {"n": now, "t": tenant_id, "p": provider.name})
+        c.execute(text("UPDATE core.provider_accounts SET last_reconciled_at=:n WHERE tenant_id=:t "
+                       "AND provider=:p AND mode=:m"),
+                  {"n": now, "t": tenant_id, "p": provider.name, "m": payment_mode()})
     return report
 
 

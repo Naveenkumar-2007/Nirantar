@@ -1,0 +1,284 @@
+{
+  "note": "First run omitted HTTP counts because the earlier tool labelled operations as requests. Both 120s runs overlap controlled backend acceptance. Pressure runs are 45s exploratory tests.",
+  "runs": {
+    "concurrent": {
+      "seconds": 120.15700000000652,
+      "concurrency": 16,
+      "operations": 6964,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 4192,
+        "p50_ms": 177,
+        "p95_ms": 265,
+        "p99_ms": 316
+      },
+      "ingest": {
+        "n": 2772,
+        "p50_ms": 405,
+        "p95_ms": 524,
+        "p99_ms": 594
+      },
+      "persisted": {
+        "carts": 2772,
+        "failed_once": 2772,
+        "events": 5544,
+        "outbox": 5544,
+        "complete_pairs": 2772,
+        "peak_connections": 16,
+        "pool_size": 16,
+        "max_overflow": 0
+      },
+      "pass": true,
+      "source_sha256": "81baafa93e6047fdf6149519d0afe4f18a45d5fec5c33b0e2c0c6788c7a0c734",
+      "migration": "0040",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T11:46:00.816036+00:00",
+      "competitor": {
+        "seconds": 120.15700000000652,
+        "concurrency": 4,
+        "operations": 1771,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 1094,
+          "p50_ms": 176,
+          "p95_ms": 258,
+          "p99_ms": 324
+        },
+        "ingest": {
+          "n": 677,
+          "p50_ms": 406,
+          "p95_ms": 524,
+          "p99_ms": 661
+        },
+        "persisted": {
+          "carts": 677,
+          "failed_once": 677,
+          "events": 1354,
+          "outbox": 1354,
+          "complete_pairs": 677,
+          "peak_connections": 16,
+          "pool_size": 16,
+          "max_overflow": 0
+        },
+        "pass": true,
+        "operations_per_second": 14.7
+      },
+      "operations_per_second": 58.0
+    },
+    "repeat": {
+      "seconds": 120.125,
+      "concurrency": 16,
+      "operations": 7316,
+      "operations_per_second": 60.9,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 4407,
+        "p50_ms": 168,
+        "p95_ms": 258,
+        "p99_ms": 301
+      },
+      "ingest": {
+        "n": 2909,
+        "p50_ms": 385,
+        "p95_ms": 518,
+        "p99_ms": 602
+      },
+      "persisted": {
+        "carts": 2909,
+        "failed_once": 2909,
+        "events": 5818,
+        "outbox": 5818,
+        "complete_pairs": 2909,
+        "peak_connections": 16,
+        "pool_size": 16,
+        "max_overflow": 0
+      },
+      "pass": true,
+      "requests": 10225,
+      "throughput_rps": 85.1,
+      "source_sha256": "81baafa93e6047fdf6149519d0afe4f18a45d5fec5c33b0e2c0c6788c7a0c734",
+      "migration": "0040",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T11:48:17.823707+00:00",
+      "competitor": {
+        "seconds": 120.125,
+        "concurrency": 4,
+        "operations": 1848,
+        "operations_per_second": 15.4,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 1137,
+          "p50_ms": 166,
+          "p95_ms": 262,
+          "p99_ms": 306
+        },
+        "ingest": {
+          "n": 711,
+          "p50_ms": 388,
+          "p95_ms": 513,
+          "p99_ms": 626
+        },
+        "persisted": {
+          "carts": 711,
+          "failed_once": 711,
+          "events": 1422,
+          "outbox": 1422,
+          "complete_pairs": 711,
+          "peak_connections": 16,
+          "pool_size": 16,
+          "max_overflow": 0
+        },
+        "pass": true,
+        "requests": 2559,
+        "throughput_rps": 21.3
+      },
+      "primary_pass": true
+    },
+    "pressure": {
+      "seconds": 45.28100000001723,
+      "concurrency": 16,
+      "operations": 1673,
+      "operations_per_second": 36.9,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 1004,
+        "p50_ms": 274,
+        "p95_ms": 443,
+        "p99_ms": 542
+      },
+      "ingest": {
+        "n": 669,
+        "p50_ms": 619,
+        "p95_ms": 879,
+        "p99_ms": 1058
+      },
+      "persisted": {
+        "carts": 669,
+        "failed_once": 669,
+        "events": 1338,
+        "outbox": 1338,
+        "complete_pairs": 669,
+        "peak_connections": 16,
+        "pool_size": 16,
+        "max_overflow": 0
+      },
+      "pass": false,
+      "requests": 2342,
+      "throughput_rps": 51.7,
+      "source_sha256": "81baafa93e6047fdf6149519d0afe4f18a45d5fec5c33b0e2c0c6788c7a0c734",
+      "migration": "0040",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T11:49:17.459450+00:00",
+      "competitor": {
+        "seconds": 45.28100000001723,
+        "concurrency": 16,
+        "operations": 1692,
+        "operations_per_second": 37.4,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 1040,
+          "p50_ms": 274,
+          "p95_ms": 432,
+          "p99_ms": 519
+        },
+        "ingest": {
+          "n": 652,
+          "p50_ms": 622,
+          "p95_ms": 880,
+          "p99_ms": 997
+        },
+        "persisted": {
+          "carts": 652,
+          "failed_once": 652,
+          "events": 1304,
+          "outbox": 1304,
+          "complete_pairs": 652,
+          "peak_connections": 16,
+          "pool_size": 16,
+          "max_overflow": 0
+        },
+        "pass": false,
+        "requests": 2344,
+        "throughput_rps": 51.8
+      },
+      "primary_pass": false
+    },
+    "pressure24": {
+      "seconds": 45.46799999999348,
+      "concurrency": 16,
+      "operations": 1368,
+      "operations_per_second": 30.1,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 830,
+        "p50_ms": 315,
+        "p95_ms": 668,
+        "p99_ms": 863
+      },
+      "ingest": {
+        "n": 538,
+        "p50_ms": 686,
+        "p95_ms": 1453,
+        "p99_ms": 1702
+      },
+      "persisted": {
+        "carts": 538,
+        "failed_once": 538,
+        "events": 1076,
+        "outbox": 1076,
+        "complete_pairs": 538,
+        "peak_connections": 24,
+        "pool_size": 24,
+        "max_overflow": 0
+      },
+      "pass": false,
+      "requests": 1906,
+      "throughput_rps": 41.9,
+      "source_sha256": "81baafa93e6047fdf6149519d0afe4f18a45d5fec5c33b0e2c0c6788c7a0c734",
+      "migration": "0040",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T11:50:27.496597+00:00",
+      "competitor": {
+        "seconds": 45.46799999999348,
+        "concurrency": 16,
+        "operations": 1383,
+        "operations_per_second": 30.4,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 853,
+          "p50_ms": 307,
+          "p95_ms": 646,
+          "p99_ms": 784
+        },
+        "ingest": {
+          "n": 530,
+          "p50_ms": 705,
+          "p95_ms": 1423,
+          "p99_ms": 1819
+        },
+        "persisted": {
+          "carts": 530,
+          "failed_once": 530,
+          "events": 1060,
+          "outbox": 1060,
+          "complete_pairs": 530,
+          "peak_connections": 24,
+          "pool_size": 24,
+          "max_overflow": 0
+        },
+        "pass": false,
+        "requests": 1913,
+        "throughput_rps": 42.1
+      },
+      "primary_pass": false
+    }
+  }
+}

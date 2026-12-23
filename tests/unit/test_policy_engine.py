@@ -36,6 +36,21 @@ def test_allows_a_clean_service_message_in_window() -> None:
     assert d.outcome == Outcome.ALLOW and not d.hits and d.policy_version.startswith("policy-engine")
 
 
+@pytest.mark.parametrize("block", [
+    {"opted_out_channels": frozenset({"whatsapp"})},
+    {"contact_hold": True},
+    {"consents": {}},
+    {"consents": {"whatsapp": True, "wrong_number": True}},
+    {"contacts_last_7d": 100},
+    {"action_kind": "voice_call", "consents": {}},
+])
+def test_window_never_reschedules_a_separately_blocked_contact(block: dict[str, object]) -> None:
+    decision = evaluate(req(now_utc=NIGHT, **block))
+    assert decision.outcome == Outcome.DENY
+    assert len(decision.hits) >= 2
+    assert decision.retry_after is None
+
+
 def test_contact_window_platform_default_and_retry_after() -> None:
     d = evaluate(req(now_utc=NIGHT))
     assert d.outcome == Outcome.DENY and "NIR-GOV-CONTACT-WINDOW-001" in ids(d)

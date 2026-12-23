@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Nirantar · Voice check</title>
+<style>
+body{background:#102129;color:#effbf8;font:17px/1.55 system-ui;margin:8vh auto;padding:1rem;max-width:36rem}
+small,label{color:#add7cf}h1{font-size:2rem}section{background:#19353e;padding:1.4rem;border-radius:18px;margin:1rem 0}
+button{background:#76edc6;color:#102129;font:inherit;padding:.6rem 1rem;border:0;border-radius:10px;margin:.3rem 0}
+button:disabled{opacity:.4}audio{display:block;margin:1rem 0;width:100%}#prompt{font-size:1.45rem;min-height:3em}
+</style>
+<small>NIRANTAR &nbsp; / &nbsp; LOCAL VOICE CHECK</small>
+<h1>Read one line at a time</h1>
+<p>Use only your own voice in a private room. No names or account details. This page sends nothing. Reloading clears unsaved clips.</p>
+<label><input type="checkbox" id="adult"> I am 18 or older and agree to record locally.</label>
+<section>
+<small id="step"></small>
+<p id="prompt"></p>
+<p id="hint"></p>
+<button id="record" disabled>Record</button>
+<button id="stop" disabled>Stop</button>
+<p>Microphone blocked? Record this line in Windows Sound Recorder, then choose that short audio file below. Processing stays on this device.</p>
+<input type="file" id="import" accept="audio/*,.m4a,.wav" disabled>
+<audio controls></audio>
+<button id="accept" disabled>Keep clip and continue</button>
+<p id="status" role="status"></p>
+</section>
+<button id="save" disabled>Save private session</button>
+<p>Keep the downloaded file private. It contains your voice. Saving it does not authorize external transcription.</p>
+<script>
+const prompts = __PROMPTS__, version = "__VERSION__", samples = [];
+const el = id => document.getElementById(id), audio = document.querySelector("audio");
+let recorder, timer, clip, stream;
+function update() {
+  const p = prompts[samples.length];
+  el("step").textContent = p ? (samples.length+1)+" / "+prompts.length+" · "+p[0].toUpperCase() : "Complete";
+  el("prompt").textContent = p ? p[3] : "All clips ready to save.";
+  el("hint").textContent = p ? (p[2]==="interrupted" ? "Cut off at … and press Stop immediately." : "Read naturally, then press Stop.") : "";
+  el("record").disabled = !p || !el("adult").checked;
+  el("import").disabled = el("record").disabled;
+  el("import").value = "";
+  el("save").disabled = !!p;
+  el("accept").disabled = true;
+  el("status").textContent = "";
+  URL.revokeObjectURL(audio.src);
+  audio.removeAttribute("src");
+  audio.load();
+}
+function release() {
+  clearTimeout(timer);
+  stream?.getTracks().forEach(t=>t.stop());
+  el("stop").disabled = true;
+}
+window.onpagehide = release;
+el("adult").onchange = update;
+async function processClip(blob) {
+      let problem = "Cannot decode audio. Try a WAV file.";
+      try {
+        if (blob.size > 5000000) {
+          problem = "File exceeds 5 MB. Choose a single short clip.";
+          throw Error();
+        }
+        const context = new OfflineAudioContext(1,1,8000);
+        const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+        const floats = decoded.getChannelData(0);
+        problem = "Record between 0.3 and 12 seconds.";
+        if (floats.length < 2400 || floats.length > 96000) throw Error();
+        const pcm = new DataView(new ArrayBuffer(floats.length*2));
+        let energy = 0, binary = "";
+        floats.forEach((v,i)=>{
+          const s = Math.round(Math.max(-1,Math.min(1,v))*32767);
+          energy += s*s;
+          pcm.setInt16(i*2,s,true);
+          binary += String.fromCharCode(pcm.getUint8(i*2),pcm.getUint8(i*2+1));
+        });
+        problem = "Audio is too quiet. Check your input device and microphone level.";
+        if (Math.sqrt(energy/floats.length)<50) throw Error();
+        clip = btoa(binary);
+        problem = "That clip was used already. Record this line separately.";
+        if (samples.includes(clip)) throw Error();
+        audio.src = URL.createObjectURL(blob);
+        el("accept").disabled = false;
+        el("status").textContent = "Play back the clip. Record again to replace it.";
+      } catch {
+        el("status").textContent = problem;
+      }
+      el("import").disabled = el("record").disabled = false;
+}
+function begin() {
+  update();
+  el("adult").disabled = el("import").disabled = el("record").disabled = true;
+}
+el("import").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file || !el("adult").checked) return;
+  begin();
+  await processClip(file);
+};
+el("record").onclick = async () => {
+  begin();
+  el("status").textContent = "Waiting for microphone permission…";
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const parts = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => parts.push(e.data);
+    recorder.onstop = async () => {
+      release();
+      await processClip(new Blob(parts,{type:recorder.mimeType}));
+    };
+    recorder.start();
+    el("stop").disabled = false;
+    el("status").textContent = "Recording · automatic stop after 10 seconds";
+    timer = setTimeout(()=>el("stop").click(),10000);
+  } catch (error) {
+    release();
+    const issues = {
+      NotAllowedError: "Access denied. Check browser and Windows microphone permissions.",
+      NotFoundError: "No microphone found. Connect an input device.",
+      NotReadableError: "Microphone busy or unavailable. Close other recording apps."
+    };
+    el("status").textContent = issues[error.name] || "Recording unavailable. Import a recording below.";
+    el("import").disabled = el("record").disabled = false;
+  }
+};
+el("stop").onclick = () => { if (recorder.state==="recording") recorder.stop(); release(); };
+el("accept").onclick = () => { samples.push(clip); update(); };
+el("save").onclick = () => {
+  const a = document.createElement("a");
+  a.download = "nirantar-session.json";
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({version,adult:true,samples})],{type:"application/json"}));
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
+update();
+</script>
+</html>

@@ -1,9 +1,8 @@
 """Event backbone: outbox relay, typed consumers, dead-letter handling."""
 
-TOPIC_PREFIX = "nirantar"
-DLQ_TOPIC = "nirantar.dlq"
+import os
 
 
 def kafka_topic(event_topic: str) -> str:
     """'payment' -> 'nirantar.payment'."""
-    return f"{TOPIC_PREFIX}.{event_topic}"
+    return f"{os.environ.get('NIRANTAR_KAFKA_TOPIC_PREFIX', 'nirantar')}.{event_topic}"

@@ -24,6 +24,7 @@ from sqlalchemy.engine import Connection
 from nirantar.billing.service import schedule_debit
 from nirantar.core.ids import new_id
 from nirantar.core.money import Money
+from nirantar.core.payment_mode import payment_mode
 
 INTERVALS = ("weekly", "monthly", "quarterly", "yearly")
 METHODS = ("payment_link", "mandate", "provider_subscription")
@@ -104,8 +105,8 @@ def enroll(conn: Connection, tenant_id: str, customer_id: str, plan_id: str, sta
     if conn.execute(text("SELECT 1 FROM billing.customers WHERE customer_id=:c"), {"c": customer_id}).first() is None:
         raise PlanError("no such customer")
     provider = conn.execute(text("SELECT provider FROM core.provider_accounts WHERE tenant_id=:t "
-                                 "ORDER BY (mode='live') DESC, created_at DESC LIMIT 1"),
-                            {"t": tenant_id}).scalar_one_or_none()
+                                 "AND mode=:mode ORDER BY created_at DESC LIMIT 1"),
+                            {"t": tenant_id, "mode": payment_mode()}).scalar_one_or_none()
     if provider is None:
         raise PlanError("connect a payment provider first")
     mandate_id = None

@@ -11,7 +11,6 @@ configuration, so production can't silently run against a simulator.
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -19,6 +18,8 @@ from typing import Any
 
 from sqlalchemy import Engine, text
 
+from nirantar.core.demo import is_demo
+from nirantar.core.payment_mode import payment_mode
 from nirantar.db.session import tenant_tx
 from nirantar.payments.domain import PaymentProvider
 from nirantar.security.secrets import resolve_secret
@@ -40,15 +41,20 @@ def _pair(ref: str, tenant_id: str | None, engine: Any) -> tuple[str, str]:
 
 def build_from_account(provider: str, secret_ref: str, tenant_id: str | None = None,
                        engine: Any = None) -> PaymentProvider:
+    if is_demo():
+        raise ProviderNotConfigured("external payment providers are disabled in demo mode")
     if provider == "razorpay":
         from nirantar.payments.providers.razorpay import RazorpayProvider
 
-        return RazorpayProvider(*_pair(secret_ref, tenant_id, engine))
+        key, secret = _pair(secret_ref, tenant_id, engine)
+        if not key.startswith(f"rzp_{payment_mode()}_"):
+            raise ProviderNotConfigured("Razorpay key mode differs from the deployment payment mode")
+        return RazorpayProvider(key, secret)
     if provider == "cashfree":
         from nirantar.payments.providers.cashfree import CashfreeProvider
 
         cid, secret = _pair(secret_ref, tenant_id, engine)
-        return CashfreeProvider(cid, secret, sandbox=os.environ.get("NIRANTAR_ENV", "local") != "production")
+        return CashfreeProvider(cid, secret, sandbox=payment_mode() == "test")
     raise ProviderNotConfigured(f"provider {provider!r} cannot be built from configuration")
 
 
@@ -56,28 +62,32 @@ def build_from_account(provider: str, secret_ref: str, tenant_id: str | None = N
 class ProviderResolver:
     engine: Engine
     injected: dict[str, PaymentProvider] = field(default_factory=dict)   # e.g. {"mock": MockProvider()}
-    _cache: dict[tuple[str, str], tuple[float, PaymentProvider]] = field(default_factory=dict)
+    _cache: dict[tuple[str, str, str], tuple[float, str, PaymentProvider]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def for_tenant(self, tenant_id: str, provider: str | None = None) -> PaymentProvider:
-        mode = "live" if os.environ.get("NIRANTAR_ENV") == "production" else "test"
+        if is_demo():
+            if provider not in (None, "mock"):
+                raise ProviderNotConfigured("external payment providers are disabled in demo mode")
+            provider = "mock"
+        mode = payment_mode()
         with tenant_tx(tenant_id, self.engine) as c:
             rows = c.execute(text("SELECT provider, mode, secret_ref FROM core.provider_accounts WHERE tenant_id=:t "
-                                  "AND (CAST(:p AS text) IS NULL OR provider=:p) ORDER BY (mode=:m) DESC, created_at"),
+                                  "AND (CAST(:p AS text) IS NULL OR provider=:p) AND mode=:m ORDER BY created_at"),
                              {"t": tenant_id, "p": provider, "m": mode}).all()
         if not rows:
             raise ProviderNotConfigured(f"tenant {tenant_id} has no {provider or 'payment'} provider connected")
         acct = rows[0]
         if acct.provider in self.injected:
             return self.injected[acct.provider]
-        key = (tenant_id, acct.provider)
+        key = (tenant_id, acct.provider, mode)
         with self._lock:
             hit = self._cache.get(key)
-            if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
-                return hit[1]
+            if hit and hit[1] == acct.secret_ref and time.monotonic() - hit[0] < CACHE_TTL_S:
+                return hit[2]
         built = build_from_account(acct.provider, acct.secret_ref, tenant_id, self.engine)
         with self._lock:
-            self._cache[key] = (time.monotonic(), built)
+            self._cache[key] = (time.monotonic(), acct.secret_ref, built)
         return built
 
 

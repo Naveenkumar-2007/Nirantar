@@ -1,21 +1,130 @@
 {
   "ingest": {
-    "documents_added": 59,
-    "documents_unchanged": 0,
-    "chunks_added": 231
+    "documents_added": 0,
+    "documents_unchanged": 84,
+    "chunks_added": 0
   },
   "k": 5,
-  "n_questions": 18,
+  "n_questions": 26,
   "variants": {
     "hybrid_rrf": {
-      "recall_at_k": 1.0,
-      "mrr": 0.9629629629629629,
-      "misses": []
+      "recall_at_k": 0.8076923076923077,
+      "mrr": 0.7480769230769231,
+      "misses": [
+        {
+          "q": "Can we send a promotional WhatsApp offer to a customer who only agreed to service messages?",
+          "got": [
+            "provider_doc:whatsapp-cloud-api",
+            "adr:0020-design-system-and-customer-screens",
+            "provider_doc:whatsapp-cloud-api"
+          ]
+        },
+        {
+          "q": "My customer revoked their UPI mandate, can I still charge them next month?",
+          "got": [
+            "adr:0029-mandate-collection-and-retry-sequencer",
+            "adr:0029-mandate-collection-and-retry-sequencer",
+            "adr:0029-mandate-collection-and-retry-sequencer"
+          ]
+        },
+        {
+          "q": "Is it okay to call a customer at 9:30 pm about a failed payment?",
+          "got": [
+            "adr:0031-provider-retries-and-double-payments",
+            "adr:0024-payment-health",
+            "adr:0024-payment-health"
+          ]
+        },
+        {
+          "q": "Can our collection agent tell the customer's employer that they have not paid?",
+          "got": [
+            "adr:0025-b2b-receivables",
+            "adr:0025-b2b-receivables",
+            "adr:0024-payment-health"
+          ]
+        },
+        {
+          "q": "Can we keep the customer's full card number to retry the payment later?",
+          "got": [
+            "adr:0031-provider-retries-and-double-payments",
+            "adr:0031-provider-retries-and-double-payments",
+            "adr:0031-provider-retries-and-double-payments"
+          ]
+        }
+      ]
     },
     "hybrid_rrf_rerank": {
+      "recall_at_k": 0.8076923076923077,
+      "mrr": 0.7115384615384616,
+      "misses": [
+        {
+          "q": "Is it okay to call a customer at 9:30 pm about a failed payment?",
+          "got": [
+            "adr:0024-payment-health",
+            "adr:0028-checkout-recovery",
+            "adr:0031-provider-retries-and-double-payments"
+          ]
+        },
+        {
+          "q": "A customer was charged but the order failed, how fast must the money go back?",
+          "got": [
+            "adr:0029-mandate-collection-and-retry-sequencer",
+            "provider_doc:stripe",
+            "adr:0031-provider-retries-and-double-payments"
+          ]
+        },
+        {
+          "q": "Can our collection agent tell the customer's employer that they have not paid?",
+          "got": [
+            "adr:0029-mandate-collection-and-retry-sequencer",
+            "adr:0025-b2b-receivables",
+            "adr:0025-b2b-receivables"
+          ]
+        },
+        {
+          "q": "How long can we keep a customer's phone number after they stop using our service?",
+          "got": [
+            "adr:0031-provider-retries-and-double-payments",
+            "IN-TRAI-TCCCPR-DLT-001",
+            "adr:0028-checkout-recovery"
+          ]
+        },
+        {
+          "q": "Can we keep the customer's full card number to retry the payment later?",
+          "got": [
+            "adr:0031-provider-retries-and-double-payments",
+            "adr:0031-provider-retries-and-double-payments",
+            "adr:0031-provider-retries-and-double-payments"
+          ]
+        }
+      ]
+    },
+    "rules_first": {
       "recall_at_k": 1.0,
-      "mrr": 0.9444444444444444,
+      "mrr": 0.9134615384615384,
       "misses": []
+    },
+    "rules_first_rerank": {
+      "recall_at_k": 0.9230769230769231,
+      "mrr": 0.875,
+      "misses": [
+        {
+          "q": "Can our collection agent tell the customer's employer that they have not paid?",
+          "got": [
+            "IN-RBI-TAT-FAILEDTXN-001",
+            "IN-RBI-FRAUDCOMP-2027-001",
+            "NIR-GOV-KILL-SWITCH-001"
+          ]
+        },
+        {
+          "q": "How long can we keep a customer's phone number after they stop using our service?",
+          "got": [
+            "IN-TRAI-TCCCPR-DLT-001",
+            "NIR-GOV-FATIGUE-001",
+            "NIR-GOV-CONTACT-WINDOW-001"
+          ]
+        }
+      ]
     }
   }
 }

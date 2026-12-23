@@ -1,0 +1,36 @@
+{
+  "scope": "Local database with controlled FIU transport. No live provider or bank acceptance.",
+  "recorded_at": "2026-12-22T12:23:23.457129+00:00",
+  "revision": "fa1cc19e78c18225aeb03ba6452aaa38d34bb400",
+  "source_sha256": "5ef1a2a044932f537ed0cf1105a8dcb326ec2e5114c4a8ee3e8fac55588474f5",
+  "migration": "0043",
+  "passed": 154,
+  "failed": 0,
+  "errors": 0,
+  "skipped": 0,
+  "passed_by_module": {
+    "test_setu_routes": 3,
+    "test_setu_control": 18,
+    "test_setu_retention": 1,
+    "test_bank_statement_api": 3,
+    "test_setu": 15,
+    "test_bank_matching": 15,
+    "test_demo_mode": 6,
+    "test_ratelimit": 2,
+    "test_red_team": 49,
+    "test_rls_isolation": 19,
+    "test_settlement_snapshots": 1,
+    "test_webhook_pipeline": 21,
+    "test_financial_proof": 1
+  },
+  "post_routes": [
+    "/v1/banking/setu/consents",
+    "/v1/banking/setu/consents/revocation-status",
+    "/v1/banking/setu/consents/revoke",
+    "/v1/banking/setu/consents/status",
+    "/v1/banking/setu/reconcile",
+    "/v1/banking/setu/sessions",
+    "/v1/banking/setu/sessions/credits"
+  ],
+  "selection": "tests/integration/test_setu_routes.py tests/integration/test_setu_control.py tests/integration/test_setu_retention.py tests/integration/test_bank_statement_api.py tests/unit/test_setu.py tests/unit/test_bank_matching.py tests/unit/test_demo_mode.py tests/unit/test_ratelimit.py tests/security tests/tenancy tests/integration/test_webhook_pipeline.py tests/unit/test_financial_proof.py"
+}

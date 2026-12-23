@@ -74,7 +74,10 @@ def test_incrementality_uses_only_verified_outcomes(app_engine: Engine) -> None:
             record_outcome(c, t, exp, cid, None, "recovered", 99900, False, NOW)
         res = analyze(c, t, exp)
     inc = res["incremental"]["voice"]
-    assert 0.07 < inc["incremental_recovery_rate"] < 0.23
+    # the true effect is +0.15; the business id (hence each customer's arm) is random per run, so judge the estimate
+    # by its own standard error (4 SE: a false failure about once in 15,000 runs) rather than a fixed band
+    se = (inc["ci95"][1] - inc["ci95"][0]) / 3.92
+    assert abs(inc["incremental_recovery_rate"] - 0.15) < 4 * se
     assert inc["ci95"][0] < inc["incremental_recovery_rate"] < inc["ci95"][1]
     assert inc["significant"]
     assert res["arms"][HOLDOUT]["recovery_rate"] < 0.5  # unverified outcomes were ignored

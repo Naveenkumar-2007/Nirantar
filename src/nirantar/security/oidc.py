@@ -131,3 +131,23 @@ def count_owned(engine: Engine, user_sub: str) -> int:
 
 def now_ts() -> float:
     return time.time()
+
+
+def revoke_member(engine: Engine, tenant_id: str, user_sub: str, actor: str) -> bool:
+    from nirantar.audit.chain import AuditChain
+    from nirantar.db.stores import SqlAuditStore
+
+    with tenant_tx(tenant_id, engine) as c:
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:t, 0))"), {"t": tenant_id})
+        members = c.execute(text("SELECT user_sub,roles FROM core.user_memberships "
+                                 "WHERE tenant_id=:t AND status='active' FOR UPDATE"),
+                            {"t": tenant_id}).all()
+        target = next((member for member in members if member.user_sub == user_sub), None)
+        if target is None:
+            return False
+        if "owner" in target.roles and sum("owner" in member.roles for member in members) <= 1:
+            raise ValueError("the last active owner cannot be removed")
+        c.execute(text("UPDATE core.user_memberships SET status='disabled' "
+                       "WHERE tenant_id=:t AND user_sub=:s"), {"t": tenant_id, "s": user_sub})
+        AuditChain(SqlAuditStore(c)).append(tenant_id, actor, "team.member_revoked", {"user_sub": user_sub})
+    return True

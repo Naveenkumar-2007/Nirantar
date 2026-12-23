@@ -2,6 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { returnPath } from "@/lib/return-path";
 import { api } from "@/lib/api";
 import { SESSION_COOKIE, cookieOptions, seal, unseal, type Session } from "@/lib/session";
 
@@ -16,5 +17,5 @@ export async function switchBusiness(formData: FormData): Promise<void> {
   const session = await unseal<Session>(jar.get(SESSION_COOKIE)?.value);
   if (!session) redirect("/login");
   jar.set(SESSION_COOKIE, await seal({ ...session, tenant }, MAX_AGE), cookieOptions(MAX_AGE));
-  redirect(String(formData.get("return_to") ?? "/").startsWith("/") ? String(formData.get("return_to") ?? "/") : "/");
+  redirect(returnPath(formData.get("return_to")));
 }

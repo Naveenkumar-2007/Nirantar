@@ -458,7 +458,7 @@ async def test_promise_to_pay_pauses_chasing_reminds_and_resolves(app_engine: En
             with tenant_tx(t, app_engine) as c:
                 link = c.execute(text("SELECT provider_link_id FROM billing.payment_requests WHERE customer_id=:c "
                                       "ORDER BY created_at DESC LIMIT 1"), {"c": cust["Asha Rao"]}).scalar_one()
-            m["mock"].pay_link(link)
+            recovered_payment = m["mock"].pay_link(link)
             for _ in range(200):                                  # the 30-minute poll finds the payment
                 if await stage("Asha Rao") == "closed":
                     break
@@ -496,3 +496,24 @@ async def test_promise_to_pay_pauses_chasing_reminds_and_resolves(app_engine: En
     with tenant_tx(t, app_engine) as c:
         assert c.execute(text("SELECT status FROM ops.promises WHERE customer_id=:c"),
                          {"c": cust["Asha Rao"]}).scalar_one() == "kept"
+        assert c.execute(text("SELECT status FROM ops.cases WHERE case_id=:id"),
+                         {"id": "cas_" + debits[cust["Asha Rao"]].split("_", 1)[1]}).scalar_one() == "closed"
+
+    from types import SimpleNamespace
+
+    from nirantar.payments.settlements import snapshot
+
+    gross = recovered_payment.amount.minor
+    row = {"entity_id": recovered_payment.provider_payment_id, "type": "payment", "amount": gross,
+           "currency": "INR", "credit": gross - 100, "debit": 0, "fee": 100, "tax": 0, "settled": True,
+           "settlement_id": "synthetic-settlement", "settlement_utr": "synthetic-utr"}
+    provider = SimpleNamespace(name="mock", settlement_report=lambda year, month: [row])
+    saved = snapshot(app_engine, t, provider, today.year, today.month)
+    assert saved["items"][0]["match"] == "matched"
+    path = f"/v1/finance/settlements/snapshots/{saved['snapshot_id']}/match-bank"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=m["app"]), base_url="http://t") as api:
+        body = {"credits": [{"entry_id": "credit", "utr": "synthetic-utr", "currency": "INR",
+                             "amount_minor": gross - 100}], "evidence_ref": "synthetic-bank-export"}
+        match = (await api.post(path, headers=h, json=body)).raise_for_status().json()
+        assert match["all_matched"] and not match["requires_review"] and not match["bank_statement_verified"]
+        assert (await api.post(path, headers=h, json=body)).json() == match

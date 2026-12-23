@@ -28,7 +28,7 @@ type Overview = {
 function Meter({ label, value, max, display, series = 1 }: {
   label: React.ReactNode; value: number; max: number; display: string; series?: number;
 }) {
-  const w = max > 0 ? Math.max(2, (value / max) * 100) : 0;
+  const w = max > 0 && value > 0 ? Math.min(100, Math.max(2, (value / max) * 100)) : 0;
   return (
     <div className="group">
       <div className="mb-1 flex items-center justify-between gap-3 text-sm">
@@ -72,10 +72,14 @@ export default async function OverviewPage() {
   const statuses = Object.entries(o.debits.by_status).sort((a, b) => rank(a[0]) - rank(b[0]));
   return (
     <>
-      <PageHeader eyebrow="Overview" title="Revenue, protected and proven"
-        subtitle="What Nirantar's agents did and what it verifiably earned — every rupee here is confirmed with your payment provider and the ledger."
+      <PageHeader eyebrow="Overview" title="Revenue recovery"
+        subtitle="Track debit captures and recovery activity. Provider settlements and bank credits require separate evidence."
         right={<Button asChild variant="outline" size="sm"><Link href="/approvals">Review approvals<ArrowRight /></Link></Button>} />
 
+      <Link href="/settlements" className="mb-6 flex items-center gap-3 rounded-xl border bg-card p-4 text-sm hover:bg-accent">
+        <BadgeIndianRupee className="size-5 shrink-0 text-primary"/>
+        Review provider settlements and bank exceptions <ArrowRight className="ml-auto size-4 shrink-0"/>
+      </Link>
       <section aria-label="Today" className="mb-6">
         <div className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">Today · {t.date}</div>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -84,14 +88,14 @@ export default async function OverviewPage() {
           <Tile href="/recovery" label="Overdue" value={inr(t.overdue.minor)} hint={`${t.overdue.n} to recover`} alert={t.overdue.n > 0} />
           <Tile href="/recovery" label="Promises today" value={String(t.promises_due_today)} hint={`${t.promises_broken_7d} broken this week`} />
           <Tile href="/approvals" label="Your decisions" value={String(t.approvals_waiting)} hint="approvals waiting" alert={t.approvals_waiting > 0} />
-          <Tile href="/payment-health" label="Bank outages" value={String(t.live_incidents)} hint={t.live_incidents ? "customers not chased" : `recovered ${inr(t.recovered_7d.minor)} this week`} alert={t.live_incidents > 0} />
+          <Tile href="/payment-health" label="Payment incidents" value={String(t.live_incidents)} hint={t.live_incidents ? "review affected routes" : `recovered ${inr(t.recovered_7d.minor)} this week`} alert={t.live_incidents > 0} />
         </div>
       </section>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat emphasis label="Recovered (verified)" icon={<BadgeIndianRupee />} value={inr(o.recovered.amount_minor)}
+        <Stat emphasis label="Recovered debit captures" icon={<BadgeIndianRupee />} value={inr(o.recovered.amount_minor)}
           hint={`${o.recovered.count} debits · recovery rate ${pct(o.recovery_rate)}`} />
-        <Stat label="Collected on schedule" icon={<Wallet />} value={inr(succeeded?.amount_minor)}
+        <Stat label="All successful debits" icon={<Wallet />} value={inr(succeeded?.amount_minor)}
           hint={`${succeeded?.n ?? 0} of ${o.debits.total} debits`} />
         <Stat label="Failed at debit" icon={<ShieldAlert />} value={o.failed_debits} hint="provider-reported failures" />
         <Stat label="Needs a person" icon={<ClipboardCheck />} value={o.pending_approvals}

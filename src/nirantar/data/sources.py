@@ -16,6 +16,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from nirantar.core.payment_mode import payment_mode
 from nirantar.payments.http import ProviderHttp
 from nirantar.payments.providers.mock import MockProvider
 from nirantar.payments.providers.razorpay import BASE_URL, _error_parser
@@ -99,6 +100,8 @@ def source_for_account(provider: str, secret_ref: str, tenant_id: str | None = N
     e.g. 'env:RAZORPAY_KEY_ID;env:RAZORPAY_KEY_SECRET' (OAuth access tokens replace this in P8)."""
     if provider == "razorpay":
         kid_ref, _, secret = secret_ref.partition(";")
-        return RazorpaySource(resolve_secret(kid_ref, tenant_id=tenant_id, engine=engine),
-                              resolve_secret(secret, tenant_id=tenant_id, engine=engine))
+        key = resolve_secret(kid_ref, tenant_id=tenant_id, engine=engine)
+        if not key.startswith(f"rzp_{payment_mode()}_"):
+            raise ValueError("Razorpay backfill key differs from the deployment payment mode")
+        return RazorpaySource(key, resolve_secret(secret, tenant_id=tenant_id, engine=engine))
     raise ValueError(f"no backfill source for provider {provider!r}")

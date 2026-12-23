@@ -1,7 +1,7 @@
 """Model monitoring (P3, ADR-0013): live performance per version, feature drift (Evidently), retrain triggers.
 
 Drift: reference = the champion's (else the latest version's) TRAINING window from gold.training_m1; current =
-the feature values actually served in the last 30 days (logged by the router). Evidently's DataDriftPreset
+the feature values actually served in the last 30 days (logged by the router). Evidently's statistical test registry
 picks the test per column (K-S for numeric, chi²/Z for categorical) and reports the share of drifted columns.
 Triggers (ml/gates.yaml → rollout): retrain when drift share ≥ retrain_drift_share, when labelled cycles grew by
 retrain_label_growth since training, or when the champion was rolled back. Reports go to ai.model_monitoring.
@@ -10,6 +10,7 @@ retrain_label_growth since training, or when the champion was rolled back. Repor
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -27,33 +28,52 @@ MIN_CURRENT_ROWS = 100
 
 
 def drift_report(reference: pd.DataFrame, current: pd.DataFrame) -> dict[str, Any]:
-    from evidently import DataDefinition, Dataset, Report
-    from evidently.presets import DataDriftPreset
+    # Request only univariate tests. The preset also builds an unused correlation matrix,
+    # which is undefined when a feature is constant in either window.
+    from evidently.legacy.calculations.stattests import get_stattest
+    from evidently.legacy.core import ColumnType
 
-    # constant columns carry no drift signal and break some tests; drop them from both sides
-    cols_num = [c for c in NUMERIC if reference[c].nunique() > 1 or current[c].nunique() > 1]
-    cols_cat = [c for c in CATEGORICAL if c in reference and c in current]
-    dd = DataDefinition(numerical_columns=cols_num, categorical_columns=cols_cat)
-    ref = Dataset.from_pandas(reference[cols_num + cols_cat].astype({c: "float64" for c in cols_num}),
-                              data_definition=dd)
-    cur = Dataset.from_pandas(current[cols_num + cols_cat].astype({c: "float64" for c in cols_num}),
-                              data_definition=dd)
-    snap = Report([DataDriftPreset()]).run(cur, ref).dict()
-    share, columns = 0.0, {}
-    for m in snap["metrics"]:
-        name = str(m.get("metric_name") or m.get("metric_id") or "")
-        if name.startswith("DriftedColumnsCount"):
-            share = float(m["value"]["share"])
-        elif name.startswith("ValueDrift"):
-            col = name.split("column=", 1)[1].split(",", 1)[0]
-            method = name.split("method=", 1)[1].split(",", 1)[0] if "method=" in name else ""
-            threshold = float(name.split("threshold=", 1)[1].rstrip(")")) if "threshold=" in name else None
-            value = float(m["value"])
-            drifted = (value < threshold) if threshold is not None and "p_value" in method else \
-                (value > threshold) if threshold is not None else False
-            columns[col] = {"method": method, "value": value, "threshold": threshold, "drifted": drifted}
+    columns: dict[str, Any] = {}
+    unavailable: list[str] = []
+    unchanged: list[str] = []
+    for col in NUMERIC + CATEGORICAL:
+        if col not in reference or col not in current:
+            unavailable.append(col)
+            continue
+        ref, cur = reference[col].dropna(), current[col].dropna()
+        numeric = col in NUMERIC
+        if numeric:
+            ref, cur = ref.astype("float64"), cur.astype("float64")
+        if (ref.empty or cur.empty or
+                (numeric and (not ref.map(math.isfinite).all() or not cur.map(math.isfinite).all()))):
+            unavailable.append(col)
+            continue
+        if ref.nunique() == cur.nunique() == 1:
+            changed = bool(ref.iloc[0] != cur.iloc[0])
+            if numeric and not changed:
+                unchanged.append(col)
+                continue
+            columns[col] = {"method": "constant comparison", "value": float(changed),
+                            "threshold": 0.5, "drifted": changed}
+            continue
+        kind = ColumnType.Numerical if numeric else ColumnType.Categorical
+        test = get_stattest(ref, cur, kind, None)
+        result = test(ref, cur, kind, None)
+        value, threshold = float(result.drift_score), float(result.actual_threshold)
+        if not math.isfinite(value) or not math.isfinite(threshold):
+            unavailable.append(col)
+            continue
+        columns[col] = {"method": test.name, "value": value, "threshold": threshold,
+                        "drifted": bool(result.drifted)}
+    share = sum(c["drifted"] for c in columns.values()) / len(columns) if columns else None
     return {"share_drifted": share, "columns": columns, "reference_rows": len(reference),
-            "current_rows": len(current)}
+            "current_rows": len(current), "unavailable": unavailable, "unchanged_constants": unchanged}
+
+
+def label_growth(training: dict[str, Any], current_rows: int) -> float:
+    """The lake includes rows withheld at temporal boundaries, including immature positives."""
+    observed = int(sum(training["rows"].values()) + sum(training.get("excluded", {}).values()))
+    return (current_rows - observed) / max(1, observed)
 
 
 def run_monitoring(engine: Engine, lake: Lake, tenant_id: str, *, now: datetime,
@@ -87,13 +107,15 @@ def run_monitoring(engine: Engine, lake: Lake, tenant_id: str, *, now: datetime,
         lo, hi = (pd.Timestamp(x) for x in training["window"]["train"])
         reference = ts[(ts.as_of >= lo) & (ts.as_of <= hi)]
         report["drift"] = {**drift_report(reference, current), "reference_version": ref_version.version}
-        if report["drift"]["share_drifted"] >= cfg["retrain_drift_share"]:
+        if report["drift"]["share_drifted"] is None:
+            report["drift_note"] = "No comparable features in the reference and serving windows"
+            report["drift"] = None
+        elif report["drift"]["share_drifted"] >= cfg["retrain_drift_share"]:
             report["triggers"].append(f"feature drift {report['drift']['share_drifted']:.0%}")
     elif len(current) < MIN_CURRENT_ROWS:
         report["drift_note"] = f"needs ≥{MIN_CURRENT_ROWS} served predictions in 30 days (have {len(current)})"
     if training is not None and not ts.empty:
-        trained_rows = sum(training["rows"].values())
-        growth = (len(ts) - trained_rows) / max(1, trained_rows)
+        growth = label_growth(training, len(ts))
         report["label_growth"] = growth
         if growth >= cfg["retrain_label_growth"]:
             report["triggers"].append(f"labelled cycles grew {growth:.0%} since training")

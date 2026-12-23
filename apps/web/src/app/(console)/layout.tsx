@@ -1,7 +1,9 @@
+import {WorkspaceRefresh} from "@/components/workspace-refresh";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { api } from "@/lib/api";
 import { getSession } from "@/lib/auth";
+import { canUsePlatform } from "@/lib/platform-access";
 import { switchBusiness } from "@/lib/business-actions";
 import { AppSidebar } from "@/components/app-sidebar";
 import { CommandMenu } from "@/components/command-menu";
@@ -22,13 +24,13 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   return (
     <SidebarProvider defaultOpen={open}>
       <AppSidebar user={session ? { name: session.name, email: session.email } : null} businesses={businesses}
-        current={current} switchAction={switchBusiness} demo={demo} />
+        current={current} switchAction={switchBusiness} demo={demo} platform={canUsePlatform(session)} />
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 rounded-t-xl border-b border-border bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
           <span className="truncate text-sm text-muted-foreground">{current?.name ?? "Nirantar"}</span>
-          <CommandMenu />
+          <WorkspaceRefresh /><CommandMenu platform={canUsePlatform(session)} />
           {demo && (
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"
               title="Synthetic business. Mock payments; no WhatsApp message or call is ever sent. Resets on restart.">

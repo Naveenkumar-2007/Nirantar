@@ -52,6 +52,9 @@ namespaces:
   automation:                       # the kill switch: paused → no agent contact or money movement (agents:operate)
     paused: false
     reason: ""
+  ai:                               # LLM gateway v2: per-business AI spend and rate (ADR-0033)
+    monthly_budget_usd: 5.0
+    max_calls_per_minute: 60
 
   retention:
     # Discount rate for lifetime value (CLV). A business setting (cost of capital), not a fact; 12%/yr default.

@@ -20,6 +20,7 @@ ACT: dict[str, Any] = {"start_to_close_timeout": timedelta(minutes=2),
                        "retry_policy": RetryPolicy(initial_interval=timedelta(seconds=2), maximum_attempts=6)}
 POLL = timedelta(hours=6)
 DEFER_DENIED = "invoice-defer-denied-step"      # replay-safe: histories before this change never deferred
+SKIP_STALE = "invoice-skip-superseded-step"     # after downtime, never send a backlog of stale ladder messages
 MAX_DEFERRALS = 2
 LADDER: tuple[tuple[str, int], ...] = (("reminder", -3), ("due", 0), ("overdue_1", 3), ("overdue_2", 7),
                                        ("final", 14), ("human", 30))
@@ -83,15 +84,25 @@ class InvoiceChaseWorkflow:
     async def run(self, inp: InvoiceInput) -> dict[str, Any]:
         due = date.fromisoformat(inp.due_on)
         tz = workflow.now().tzinfo
-        for step, offset in LADDER:
-            day = due + timedelta(days=offset)
+        times = [datetime(d.year, d.month, d.day, 4, 30, tzinfo=tz)                      # 10:00 IST on each step's day
+                 for d in (due + timedelta(days=o) for _, o in LADDER)]
+        for i, (step, _offset) in enumerate(LADDER):
             self.stage = f"waiting:{step}"
-            closed = await self._wait_until(inp, datetime(day.year, day.month, day.day, 4, 30, tzinfo=tz))  # 10:00 IST
+            closed = await self._wait_until(inp, times[i])
+            next_at = times[i + 1] if i + 1 < len(LADDER) else None
             for attempt in range(MAX_DEFERRALS + 1):
                 state = closed or await self._state(inp)
                 if state not in ("open", "partially_paid"):
                     self.stage = state
                     return {"outcome": state, "trace": self.trace}
+                if (step != "human" and next_at is not None and workflow.now() >= next_at
+                        and workflow.patched(SKIP_STALE)):
+                    # the next step is already due (the worker was down, or a deferral ran long): this message is
+                    # stale — record it as superseded instead of sending a backlog of messages at once
+                    skipped: dict[str, Any] = await workflow.execute_activity(
+                        "invoice_skip", self._step(inp, step), **ACT)
+                    self.trace.append({"step": step, "at": workflow.now().isoformat(), "result": skipped})
+                    break
                 self.stage = step
                 res: dict[str, Any] = await workflow.execute_activity("invoice_step", self._step(inp, step), **ACT)
                 self.trace.append({"step": step, "at": workflow.now().isoformat(), "result": res})

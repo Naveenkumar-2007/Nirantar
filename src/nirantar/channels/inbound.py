@@ -64,10 +64,12 @@ def apply_status(engine: Engine, s: StatusUpdate) -> bool:
     with tenant_tx(tenant, engine) as c:
         cur = c.execute(text("SELECT status FROM comms.messages WHERE message_id=:m FOR UPDATE"),
                         {"m": s.message_id}).scalar_one_or_none()
-        forward = s.status == "failed" or RANK.get(s.status, 0) > RANK.get(str(cur), 0)
+        forward = ((s.status == "failed" and cur not in ("delivered", "read"))
+                   or RANK.get(s.status, 0) > RANK.get(str(cur), 0))
         if cur is None or cur == "failed" or not forward:
             return False
-        c.execute(text("UPDATE comms.messages SET status=:s, error_code=:e, error_title=:et, updated_at=:n WHERE "
+        c.execute(text("UPDATE comms.messages SET status=:s, error_code=:e, error_title=:et, "
+                       "updated_at=greatest(updated_at,clock_timestamp(),:n) WHERE "
                        "message_id=:m"), {"s": s.status, "e": s.error_code, "et": s.error_title, "n": s.at,
                                           "m": s.message_id})
     return True
@@ -128,21 +130,15 @@ def process_whatsapp(engine: Engine, payload: dict[str, Any], *, wa: WhatsAppClo
             continue
         tenant, customer = route
         with tenant_tx(tenant, engine) as c:
-            fresh = c.execute(text("INSERT INTO comms.messages (tenant_id, message_id, customer_id, channel, "
-                                   "direction, kind, status, created_at, updated_at) VALUES (:t, :m, :c, 'whatsapp', "
-                                   "'inbound', :k, 'received', :n, :n) ON CONFLICT DO NOTHING RETURNING 1"),
-                              {"t": tenant, "m": m.message_id, "c": customer, "k": m.kind, "n": m.at}).one_or_none()
-            cust = c.execute(text("SELECT preferred_language, consents FROM billing.customers WHERE customer_id=:c"),
+            if c.scalar(text("SELECT 1 FROM comms.messages WHERE tenant_id=:t AND message_id=:m"),
+                        {"t": tenant, "m": m.message_id}):
+                res.duplicates += 1
+                continue
+            cust = c.execute(text("SELECT preferred_language FROM billing.customers WHERE customer_id=:c"),
                              {"c": customer}).one()
             case = c.execute(text("SELECT case_id, subject_id FROM ops.cases WHERE kind='debit_cycle' AND "
                                   "customer_id=:c AND status IN ('open','waiting','escalated') ORDER BY opened_at DESC "
                                   "LIMIT 1"), {"c": customer}).one_or_none()
-        if fresh is None:
-            res.duplicates += 1
-            continue
-        with engine.begin() as c:
-            c.execute(text("UPDATE comms.wa_routes SET last_inbound_at=:n WHERE phone_hash=:h AND tenant_id=:t"),
-                      {"n": m.at, "h": phone_hash(m.from_number), "t": tenant})
         language = cust.preferred_language or "en"
         reply, attachment = m.text or "", dict[str, Any]()
         if m.kind in ("audio", "image", "document", "video"):
@@ -154,12 +150,23 @@ def process_whatsapp(engine: Engine, payload: dict[str, Any], *, wa: WhatsAppClo
                 attachment = {"error": str(exc)[:200]}
         opted_out = bool(STOP.match(reply))
         with tenant_tx(tenant, engine) as c:
-            # the inbox shows what the customer said (voice notes: the redacted transcript), encrypted at rest
-            c.execute(text("UPDATE comms.messages SET body_enc=:b, evidence_id=:e WHERE message_id=:m"),
-                      {"b": crypto.encrypt(reply, tenant) if reply else None,
-                       "e": attachment.get("evidence_id"), "m": m.message_id})
+            # Commit deduplication, consent, route and outbox together. A failed STOP must remain replayable.
+            fresh = c.scalar(text(
+                "INSERT INTO comms.messages (tenant_id,message_id,customer_id,channel,direction,kind,status,"
+                "created_at,updated_at,body_enc,evidence_id) VALUES (:t,:m,:c,'whatsapp','inbound',:k,'received',"
+                ":n,greatest(:n,clock_timestamp()),:b,:e) ON CONFLICT DO NOTHING RETURNING 1"),
+                {"t": tenant, "m": m.message_id, "c": customer, "k": m.kind, "n": m.at,
+                 "b": crypto.encrypt(reply, tenant) if reply else None, "e": attachment.get("evidence_id")})
+            if not fresh:
+                res.duplicates += 1
+                continue
+            c.execute(text("UPDATE comms.wa_routes SET last_inbound_at=greatest(last_inbound_at,:n) "
+                           "WHERE phone_hash=:h AND tenant_id=:t AND customer_id=:c"),
+                      {"n": m.at, "h": phone_hash(m.from_number), "t": tenant, "c": customer})
             if opted_out:
-                consents = cust.consents if isinstance(cust.consents, dict) else json.loads(cust.consents or "{}")
+                current = c.scalar(text("SELECT consents FROM billing.customers WHERE customer_id=:c FOR UPDATE"),
+                                   {"c": customer})
+                consents = current if isinstance(current, dict) else json.loads(current or "{}")
                 consents["opted_out"] = sorted({*consents.get("opted_out", []), "whatsapp"})
                 c.execute(text("UPDATE billing.customers SET consents=CAST(:j AS jsonb) WHERE customer_id=:c"),
                           {"j": json.dumps(consents), "c": customer})

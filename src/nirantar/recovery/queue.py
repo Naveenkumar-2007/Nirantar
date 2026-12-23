@@ -19,31 +19,67 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from nirantar.features.definitions import FEATURE_SET_ID
+from nirantar.ml.router import PRIOR_VERSION
+from nirantar.payments.eligibility import NO_PENDING_OR_PAID
+from nirantar.recovery.history import WINDOW, failure_report
+
 SHRINK = 10                      # pseudo-observations of the overall rate added to each decline code
 STALLED_AFTER = timedelta(hours=72)
-SETTLED_AFTER = timedelta(days=14)        # a failure this old with no payment counts as lost
 AT_RISK_HORIZON_DAYS = 7
+MIN_RISK = 0.3
+
+# Select the latest decision first. Filtering before LIMIT would resurrect old
+# high scores after a lower score, a retirement or a change of account mode.
+_CURRENT_RISK = """
+    JOIN LATERAL (
+        SELECT prediction_id, model_name, model_version, score, output, predicted_at
+        FROM ai.predictions
+        WHERE tenant_id=d.tenant_id AND subject_id=d.debit_id
+          AND model_name='m1_debit_failure' AND output->>'role'='decision'
+        ORDER BY predicted_at DESC, prediction_id DESC LIMIT 1
+    ) p ON true
+    WHERE d.currency='INR' AND d.status IN ('scheduled','notified')
+      AND d.scheduled_for BETWEEN :today AND :h AND p.score BETWEEN :m AND 1
+      AND p.predicted_at<=:now AND p.output->>'feature_set'=:fs
+      AND p.output->>'entity_id'=d.subscription_id
+      AND ((p.model_version=:prior AND p.output->>'served_by'='prior')
+        OR EXISTS (
+          SELECT 1 FROM ai.model_versions v
+          WHERE v.tenant_id=d.tenant_id AND v.model_name=p.model_name AND v.version=p.model_version
+            AND v.registry_name=p.model_name || '.' || d.tenant_id AND v.version ~ '^[0-9]+$'
+            AND v.feature_set=:fs AND v.stage IN ('champion','canary')
+            AND v.stage=p.output->>'served_by' AND v.stage_changed_at<=p.predicted_at
+            AND (v.data_source='tenant' OR NOT EXISTS (
+              SELECT 1 FROM core.provider_accounts a WHERE a.tenant_id=d.tenant_id AND a.mode='live'))
+        ))
+"""
+
+
+def _risk_params(now: datetime, minimum: float) -> dict[str, Any]:
+    return {"today": now.date(), "h": now.date() + timedelta(days=AT_RISK_HORIZON_DAYS),
+            "m": minimum, "now": now, "fs": FEATURE_SET_ID, "prior": PRIOR_VERSION}
+
+
+def current_notice(conn: Connection, tenant: str, debit: str, prediction: str | None, now: datetime) -> bool:
+    if not prediction:
+        return False
+    return bool(conn.scalar(text(
+        "SELECT EXISTS (SELECT 1 FROM billing.debits d "  # noqa: S608 - static predicate only
+        f"{_CURRENT_RISK} AND d.tenant_id=:tenant AND d.debit_id=:debit AND p.prediction_id=:prediction "
+        "AND d.status='scheduled' AND d.predebit_notified_at IS NULL)"),
+        {**_risk_params(now, MIN_RISK), "tenant": tenant, "debit": debit, "prediction": prediction}))
 
 
 def _recovery_rates(conn: Connection, now: datetime) -> tuple[float | None, dict[str, float], int]:
-    """History = failures whose outcome is known: recovered (verified, with money), or failed more than SETTLED_AFTER
-    ago by the PROVIDER's clock (ingest time can be much later, e.g. a history import). Today's open failures are
-    not losses yet; counting them would drag every rate towards zero."""
-    rows = conn.execute(text(
-        "WITH f AS (SELECT d.debit_id, coalesce(d.last_error_code, 'UNKNOWN') AS code, "
-        "  EXISTS (SELECT 1 FROM experiments.outcomes o WHERE o.tenant_id=d.tenant_id AND o.debit_id=d.debit_id "
-        "    AND o.verified AND o.outcome='recovered' AND o.value_minor > 0) AS won, "
-        "  (SELECT min(coalesce(p.provider_created_at, p.created_at)) FROM billing.payments p "
-        "    WHERE p.tenant_id=d.tenant_id AND p.debit_id=d.debit_id "
-        "    AND p.status='failed') AS failed_at FROM billing.debits d) "
-        "SELECT code, count(*) AS n, count(*) FILTER (WHERE won) AS won FROM f "
-        "WHERE failed_at IS NOT NULL AND (won OR failed_at < :settled) GROUP BY code"),
-        {"settled": now - SETTLED_AFTER}).all()
-    n = sum(r.n for r in rows)
-    if n == 0:
+    """Use a complete follow-up window for both successes and failures."""
+    report = failure_report(conn, now)
+    overall = report["rate"]
+    if overall is None:
         return None, {}, 0
-    overall = sum(r.won for r in rows) / n
-    return overall, {r.code: (r.won + SHRINK * overall) / (r.n + SHRINK) for r in rows}, n
+    rates = {code: (r["recovered"] + SHRINK * overall) / (r["evaluated"] + SHRINK)
+             for code, r in report["by_first_error"].items() if r["evaluated"]}
+    return overall, rates, report["totals"]["evaluated"]
 
 
 def _in_running_batch(conn: Connection) -> dict[str, str]:
@@ -52,19 +88,26 @@ def _in_running_batch(conn: Connection) -> dict[str, str]:
         "b.tenant_id=i.tenant_id AND b.batch_id=i.batch_id WHERE b.status IN ('running','stopping','measuring')"))}
 
 
-def build(conn: Connection, now: datetime, *, min_risk: float = 0.3) -> dict[str, Any]:
+def build(conn: Connection, now: datetime, *, min_risk: float = MIN_RISK) -> dict[str, Any]:
     overall, by_code, history_n = _recovery_rates(conn, now)
     busy = _in_running_batch(conn)
     items: list[dict[str, Any]] = []
 
     # ---- failed debits
     failed = conn.execute(text(
-        "SELECT d.debit_id, d.customer_id, d.amount_minor, d.scheduled_for, d.attempt_count, d.last_error_code, "
-        "c.display_name, c.preferred_language, k.case_id, k.status AS case_status "
+        "SELECT d.debit_id, d.customer_id, d.amount_minor, d.scheduled_for, "  # noqa: S608 - static predicate only
+        "d.attempt_count, d.last_error_code, "
+        "c.display_name, c.preferred_language, k.case_id, k.status AS case_status, "
+        "(SELECT f.error_code FROM billing.payments f JOIN billing.subscriptions s "
+        " ON s.tenant_id=f.tenant_id AND s.subscription_id=d.subscription_id AND f.provider=s.provider "
+        " WHERE f.tenant_id=d.tenant_id AND f.debit_id=d.debit_id AND f.customer_id=d.customer_id "
+        " AND f.status='failed' AND f.amount_minor=d.amount_minor AND f.currency=d.currency "
+        " ORDER BY coalesce(f.provider_created_at,f.created_at),f.payment_id LIMIT 1) AS first_code "
         "FROM billing.debits d JOIN billing.customers c ON c.tenant_id=d.tenant_id AND c.customer_id=d.customer_id "
         "LEFT JOIN LATERAL (SELECT case_id, status FROM ops.cases k WHERE k.tenant_id=d.tenant_id AND "
         "k.subject_id=d.debit_id AND k.kind='debit_cycle' ORDER BY opened_at DESC LIMIT 1) k ON true "
-        "WHERE d.status='failed' ORDER BY d.amount_minor DESC LIMIT 1000")).all()
+        "WHERE d.status='failed' AND d.currency='INR' "
+        f"AND {NO_PENDING_OR_PAID} ORDER BY d.amount_minor DESC LIMIT 1000")).all()
     case_ids = [r.case_id for r in failed if r.case_id]
     acts: dict[str, list[Any]] = defaultdict(list)
     if case_ids:
@@ -76,8 +119,10 @@ def build(conn: Connection, now: datetime, *, min_risk: float = 0.3) -> dict[str
     promises = {r.debit_id: r.promised_date.isoformat() for r in conn.execute(text(
         "SELECT debit_id, promised_date FROM ops.promises WHERE status IN ('open','broken') AND promised_date IS "
         "NOT NULL ORDER BY created_at"))}                                  # the latest promise per debit wins
+    open_promises: set[str] = set(conn.execute(text(
+        "SELECT debit_id FROM ops.promises WHERE status='open'")).scalars())
     for r in failed:
-        code = r.last_error_code or "UNKNOWN"
+        code = r.first_code or "UNKNOWN"
         p = by_code.get(code, overall)
         history = acts.get(r.case_id or "", [])
         contacts = [a for a in history if a.status in ("executed", "verified") and a.tool_name.startswith("comms.")]
@@ -87,6 +132,8 @@ def build(conn: Connection, now: datetime, *, min_risk: float = 0.3) -> dict[str
         promise = promises.get(r.debit_id)
         if r.debit_id in busy:
             state, why = "in_batch", f"in recovery batch {busy[r.debit_id]}"
+        elif r.debit_id in open_promises:
+            state, why = "promised", "promise tracker owns follow-up until the commitment is resolved"
         elif pending:
             state, why = "needs_approval", "an agent action is waiting for a person's approval"
         elif promise and promise[:10] < now.date().isoformat():
@@ -103,33 +150,32 @@ def build(conn: Connection, now: datetime, *, min_risk: float = 0.3) -> dict[str
         items.append({
             "item_id": f"failed_debit:{r.debit_id}", "kind": "failed_debit", "subject_id": r.debit_id,
             "customer_id": r.customer_id, "display_name": r.display_name, "language": r.preferred_language,
-            "amount_minor": int(r.amount_minor), "due": r.scheduled_for.isoformat(), "reason": code,
+            "amount_minor": int(r.amount_minor), "due": r.scheduled_for.isoformat(),
+            "reason": r.last_error_code or code,
             "attempts": int(r.attempt_count), "contacts": len(contacts),
             "last_contact_at": last_contact.isoformat() if last_contact else None,
             "probability": p, "probability_source": (f"your history: {code}" if code in by_code else
                                                      "your overall recovery rate" if p is not None else None),
             "expected_minor": round(int(r.amount_minor) * p) if p is not None else None,
             "state": state, "why": why, "case_id": r.case_id,
-            "action": None if state == "in_batch" else "payment_link_whatsapp"})
+            "action": None if state in ("in_batch", "promised", "needs_approval") else "payment_link_whatsapp"})
 
     # ---- upcoming debits the model expects to fail
-    horizon = now.date() + timedelta(days=AT_RISK_HORIZON_DAYS)
     for r in conn.execute(text(
-            "SELECT d.debit_id, d.customer_id, d.amount_minor, d.scheduled_for, d.status, d.predebit_notified_at, "
-            "c.display_name, c.preferred_language, p.score, p.model_version FROM billing.debits d "
+            "SELECT d.debit_id, d.customer_id, d.amount_minor, d.scheduled_for, "  # noqa: S608 - static predicate only
+            "d.status, d.predebit_notified_at, "
+            "c.display_name, c.preferred_language, p.score, p.model_version, p.prediction_id FROM billing.debits d "
             "JOIN billing.customers c ON c.tenant_id=d.tenant_id AND c.customer_id=d.customer_id "
-            "JOIN LATERAL (SELECT score, model_version FROM ai.predictions p WHERE p.tenant_id=d.tenant_id AND "
-            "p.subject_id=d.debit_id AND p.model_name='m1_debit_failure' AND p.output->>'role'='decision' "
-            "ORDER BY predicted_at DESC LIMIT 1) p ON true "
-            "WHERE d.status IN ('scheduled','notified') AND d.scheduled_for BETWEEN :today AND :h AND p.score >= :m "
+            f"{_CURRENT_RISK} AND {NO_PENDING_OR_PAID} "
             "ORDER BY p.score * d.amount_minor DESC LIMIT 500"),
-            {"today": now.date(), "h": horizon, "m": min_risk}):
+            _risk_params(now, min_risk)):
         notice = r.predebit_notified_at is None and r.status == "scheduled"
         items.append({
             "item_id": f"at_risk_debit:{r.debit_id}", "kind": "at_risk_debit", "subject_id": r.debit_id,
             "customer_id": r.customer_id, "display_name": r.display_name, "language": r.preferred_language,
             "amount_minor": int(r.amount_minor), "due": r.scheduled_for.isoformat(), "reason": None,
             "probability": float(r.score), "probability_source": f"M1 {r.model_version}",
+            "prediction_id": r.prediction_id,
             "expected_minor": round(int(r.amount_minor) * float(r.score)),
             "state": "in_batch" if r.debit_id in busy else "at_risk",
             "why": f"{float(r.score):.0%} predicted chance this debit fails",
@@ -159,4 +205,4 @@ def build(conn: Connection, now: datetime, *, min_risk: float = 0.3) -> dict[str
         k["amount_minor"] += x["amount_minor"]
         k["expected_minor"] += x["expected_minor"] or 0
     return {"generated_at": now.isoformat(), "items": items, "totals": dict(by_kind),
-            "history": {"failed_debits": history_n, "overall_recovery_rate": overall}}
+            "history": {"outcome_days": WINDOW.days, "failed_debits": history_n, "overall_recovery_rate": overall}}

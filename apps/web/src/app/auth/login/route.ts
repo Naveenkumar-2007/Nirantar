@@ -1,3 +1,4 @@
+import { returnPath } from "@/lib/return-path";
 import { NextResponse, type NextRequest } from "next/server";
 import { appUrl, client, config } from "@/lib/oidc";
 import { FLOW_COOKIE, cookieOptions, seal } from "@/lib/session";
@@ -9,7 +10,7 @@ export async function GET(request: NextRequest) {
   const state = client.randomState();
   const nonce = client.randomNonce();
   const raw = request.nextUrl.searchParams.get("returnTo") ?? "/";
-  const returnTo = raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";   // never an open redirect
+  const returnTo = returnPath(raw);
   const params: Record<string, string> = {
     redirect_uri: `${appUrl()}/auth/callback`,
     scope: "openid email profile",

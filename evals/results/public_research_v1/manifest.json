@@ -1,0 +1,294 @@
+{
+  "uci-502.zip": {
+    "url": "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip",
+    "sha256": "572e36277c2390fbfde10664750731e0a86f55e33470d91919085f0408e67bfb"
+  },
+  "uci-468.zip": {
+    "url": "https://archive.ics.uci.edu/static/public/468/online+shoppers+purchasing+intention+dataset.zip",
+    "sha256": "2972e6184d3ad7beaaa831d9fc2b059dc3ee29df69d1ec593c466a5cd8485d14"
+  },
+  "pulse-LICENSE": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/LICENSE",
+    "sha256": "a951f9708028f03044ed67405797915672bfbd3fb636887f837baea5204de170"
+  },
+  "merchant-2018-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2018/1.json",
+    "sha256": "905ee10cb957828a6ea5bb5eecc75f6cfca2201e2da3e3c8663abffba5eab535"
+  },
+  "transaction-2018-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2018/1.json",
+    "sha256": "8518c9b68af16d8fba5b6d9e5d1bf367aaae9e40ad9db0cb03437f6ea5e6f041"
+  },
+  "merchant-2018-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2018/2.json",
+    "sha256": "a5806efc745aa55732c5d0e773d602537bf41a628fd6080087ae2af7db162f28"
+  },
+  "transaction-2018-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2018/2.json",
+    "sha256": "594a206defedd6566054b6ead4b7443651aa862102b105c80293829b3845c9a3"
+  },
+  "merchant-2018-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2018/3.json",
+    "sha256": "3e8eb900668b8c34aca230ba901686fc80c14edc82a7c9286db6611fa5998f60"
+  },
+  "transaction-2018-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2018/3.json",
+    "sha256": "bed063047c6c59c3790a01c1cb7b9bb5418510e81d49aa6fa2d4537bd7ddb679"
+  },
+  "merchant-2018-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2018/4.json",
+    "sha256": "b5a59cdb732087fed567893dcdcbd7cff39c0ac62264e858265f7f18e975e161"
+  },
+  "transaction-2018-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2018/4.json",
+    "sha256": "4ab616d7b442b4065b125cc30ea7052854845fbf4c238002c5ce829553186757"
+  },
+  "merchant-2019-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2019/1.json",
+    "sha256": "2af844985e29970c072be3c0f72ae4a8d4b301441b4c3484f9bdb3f8c3dcc9db"
+  },
+  "transaction-2019-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2019/1.json",
+    "sha256": "427b1995abb4707dae8c3e16bc8eab36f899028249b951f5e2bf2eee81097920"
+  },
+  "merchant-2019-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2019/2.json",
+    "sha256": "cea6b7353722dd2ddb93970c83d44450642a4742da5ddff658da26923653ded1"
+  },
+  "transaction-2019-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2019/2.json",
+    "sha256": "f84dbb3d14ea35736beaeb91856cec397cb373bde4f622c56e7c5bb30881b58e"
+  },
+  "merchant-2019-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2019/3.json",
+    "sha256": "118e0783425386b77a3e6bc0e5ea93342367e9180f7f6f8a5d7c1733b560968c"
+  },
+  "transaction-2019-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2019/3.json",
+    "sha256": "7fa6852ddfdfe658139f1670abc392dcbdfe15d814fc00bf6a6639a676f5c235"
+  },
+  "merchant-2019-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2019/4.json",
+    "sha256": "9c63dea4c889623d93426769af35ca8564bdf8de943037a6f37682407474c7cb"
+  },
+  "transaction-2019-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2019/4.json",
+    "sha256": "b63c70d8131221dddc0066719847a3f9a46743072402cffe06a71c99a2b8d13f"
+  },
+  "merchant-2020-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2020/1.json",
+    "sha256": "b81e44ac543f823aa8b9e46c05f93b35e4fd59cfdc1ae91e931dc1cb4e9621f1"
+  },
+  "transaction-2020-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2020/1.json",
+    "sha256": "da663f1d79450c2867afdbbdc97a4ca06ebee217148b1e8c9d17529f3961ff50"
+  },
+  "merchant-2020-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2020/2.json",
+    "sha256": "e476f30184a5b87fec26b6c943224cbc25935b36e06918d10876d6c01b8943f0"
+  },
+  "transaction-2020-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2020/2.json",
+    "sha256": "85fb2287a486a971094c8bdf54c1b998b24915552efdc0d40a4c08d35e64a5a3"
+  },
+  "merchant-2020-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2020/3.json",
+    "sha256": "1dde0c17a97b45df098eb50ea5ce1dd8b23cfdff61d40bcf24f65cb259fd7fe6"
+  },
+  "transaction-2020-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2020/3.json",
+    "sha256": "caca451f424b102b951f7688da74812f738801cbe92c8ce206b4ad3a00db9f12"
+  },
+  "merchant-2020-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2020/4.json",
+    "sha256": "b9dfbda9fbe6791ebabee09abc32556ce7625d0933dca2ff1a9dd34dd9239a8c"
+  },
+  "transaction-2020-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2020/4.json",
+    "sha256": "e02810f46c6752967dbd46363d1a0fa6f1886291d72f4cd80d0757ff324a4aa7"
+  },
+  "merchant-2021-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2021/1.json",
+    "sha256": "f707731f77441e4d7aee61fec40a378434252f01e714baa7bd6b2bc76df05db4"
+  },
+  "transaction-2021-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2021/1.json",
+    "sha256": "07d279793d818fddba61aebb58f18ac563f5deb9b356cd01407ba87fa72ac99a"
+  },
+  "merchant-2021-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2021/2.json",
+    "sha256": "6be4146db9648f481e78e72cc3d5ce1bb8b4004d9dbc01ee79d8a26f18ceda6b"
+  },
+  "transaction-2021-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2021/2.json",
+    "sha256": "a193c488c61150ee2a581a1d1450feaf6f01146c5818c901b6900cd16bb269f5"
+  },
+  "merchant-2021-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2021/3.json",
+    "sha256": "5c7b318f2b5d352f2a1495531027557a3b48d22088fe908d21a777fe1f5778b0"
+  },
+  "transaction-2021-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2021/3.json",
+    "sha256": "9cbb4185e4f7c2fec2a2784e10dce5479f74d13daa77dc46aae512a41182c4e8"
+  },
+  "merchant-2021-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2021/4.json",
+    "sha256": "1c5cd0710e285c649077a7dffd9e7ab6a7b633e078e1334426b7f7895013fbfa"
+  },
+  "transaction-2021-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2021/4.json",
+    "sha256": "13bdbc0dbebfebac230cddd2f25c81b46f9438c89b6cf49c001446bf007f8bc9"
+  },
+  "merchant-2022-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2022/1.json",
+    "sha256": "c50bfa5f585a7953f370de5d19230f45218e85f099e28469db8e6da28f7c27e8"
+  },
+  "transaction-2022-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2022/1.json",
+    "sha256": "313f25810236e95e3f2354da7ac581a52bf28c60fab3423d3c4fc2c9c9c9e502"
+  },
+  "merchant-2022-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2022/2.json",
+    "sha256": "a92449adfca2df45b43c1702f4256ddc4ebe45f1bfa7a5ebec40d8bdea1dc6a4"
+  },
+  "transaction-2022-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2022/2.json",
+    "sha256": "a2333fc3e69821dd05ea3e344c97df085f814b90a661684c7b16c8b9a83cd943"
+  },
+  "merchant-2022-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2022/3.json",
+    "sha256": "abae82633f0eb6b1d8e26a16b529d608106a2f235b53a239c75bfd9449f29bf8"
+  },
+  "transaction-2022-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2022/3.json",
+    "sha256": "ee8e4f04c33c79ebb0fa84da9db355b893074254f54a606e28a95962041cd30b"
+  },
+  "merchant-2022-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2022/4.json",
+    "sha256": "5703a4e7d55d139e3f8706bdd9ea8c0d0831c6b02c83c9bc588cf001d9c112e3"
+  },
+  "transaction-2022-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2022/4.json",
+    "sha256": "e1983d1a52f1f6474af1d6b50fdf37da351bf2c2c150240114eb4aab4803bb13"
+  },
+  "merchant-2023-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2023/1.json",
+    "sha256": "ed9195d668b6cda43680259d37d30d6795e8f72b5df1a5a755fd4115491c1370"
+  },
+  "transaction-2023-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2023/1.json",
+    "sha256": "97a1330548894c86a5c253097956db3c592a2cf62be0358befcf2c68fb3c8259"
+  },
+  "merchant-2023-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2023/2.json",
+    "sha256": "1dfa0211193991b75ea11ad62ca5ea0b317eb15ecbb5261a9b04933e01fce91a"
+  },
+  "transaction-2023-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2023/2.json",
+    "sha256": "4bbb6f91b19d5351d84809f6d14a3789b0551bbc9be1c9be830a72e9f4ba7867"
+  },
+  "merchant-2023-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2023/3.json",
+    "sha256": "e1995cabf263aaddba509fda57e4ff5b3eb42d6ba8385f7e628e76a216402bbb"
+  },
+  "transaction-2023-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2023/3.json",
+    "sha256": "9a12cb2d7da5edc3059136576ed3c5abb635bace2306af2d3c1546c20ae08074"
+  },
+  "merchant-2023-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2023/4.json",
+    "sha256": "dd79e928ae20d8c5cac44b9a4f84a41d0be897a71f6624343667d6f166923808"
+  },
+  "transaction-2023-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2023/4.json",
+    "sha256": "004e8758879b9bc051eb42bcfb582d8347e125516e70e4bed9df571af4fbf1be"
+  },
+  "merchant-2024-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2024/1.json",
+    "sha256": "988a669e2ce5206a0ccbf40d484c73e1dfac9f7145c357011d96111b0e329cee"
+  },
+  "transaction-2024-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2024/1.json",
+    "sha256": "1d85f7c8bf03e854c98c41b21e3ed67affdd19652a40141b99401732d28a03ce"
+  },
+  "merchant-2024-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2024/2.json",
+    "sha256": "536c61b150dea6661bdbf07a455ddeb49cc3abd4ed5b2baca3949cd4cf098b2a"
+  },
+  "transaction-2024-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2024/2.json",
+    "sha256": "fd968e1dbf4642b20dd24976327d5157d65381978a27b19f69318b17e4928c67"
+  },
+  "merchant-2024-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2024/3.json",
+    "sha256": "690b46b85698c92f8af73e7485e21668884e9aa1b1838a8bc36f323a032a83c1"
+  },
+  "transaction-2024-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2024/3.json",
+    "sha256": "9bf62e71e9019b9fefbadc0a0409b5e02bee4dbb22d197e6d4f900a22a9d1e4a"
+  },
+  "merchant-2024-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2024/4.json",
+    "sha256": "3c43f7313cbede418a4f65e54861b712ef2924ca5d924cb55d96ac98144bc4b1"
+  },
+  "transaction-2024-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2024/4.json",
+    "sha256": "13c15bbaddb4ce3e2add4daf718da6b2bd8c3ba5d51845ff7e4e68ebb67ef454"
+  },
+  "merchant-2025-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2025/1.json",
+    "sha256": "ad2b8025fb95cd35f1a14e74bc13313c0e47b7819afea2541fe6990f57a25a6a"
+  },
+  "transaction-2025-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2025/1.json",
+    "sha256": "471f9cb5d167bdbfd1f963e6bb882f9209e67857b57c90194e358806c74ae379"
+  },
+  "merchant-2025-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2025/2.json",
+    "sha256": "169109b3ab265a2ab80339a8f39634604c625e78327740518cbd80bb48c93828"
+  },
+  "transaction-2025-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2025/2.json",
+    "sha256": "2910994b9d271ae1c741a0140121a718d8f39989ff29f0bb2eae6b54098661d7"
+  },
+  "merchant-2025-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2025/3.json",
+    "sha256": "61829b4ede5a13f8eaeb0cb66d00fb8d3e8772b91ae64a89cbc54c943f1e9112"
+  },
+  "transaction-2025-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2025/3.json",
+    "sha256": "55f8b04a96eea6ae0b15c2ff54c2b25142fb23f670b34213f24d765b7cc81f2f"
+  },
+  "merchant-2025-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2025/4.json",
+    "sha256": "799c05d864bfcd35219c2b71338c335714ee6550de97e7f853954f17cb1210d9"
+  },
+  "transaction-2025-4.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2025/4.json",
+    "sha256": "eac29c67b27a447fefa300e1bea8056bb2503c5451f9e53152e604b7e1139655"
+  },
+  "merchant-2026-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2026/1.json",
+    "sha256": "e504630620b0d29570d714db53a9406fb021daf1c9e34f14274711aad7529ef5"
+  },
+  "transaction-2026-1.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2026/1.json",
+    "sha256": "0bc8a38911a552da42f5569bb74c79017df3835bccc6e8af33ef1150e9c2ca03"
+  },
+  "merchant-2026-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2026/2.json",
+    "sha256": "d898b96d9a8a3bdca025a10e1e32d73142c484f65a1768ea45c198d59e4928f9"
+  },
+  "transaction-2026-2.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2026/2.json",
+    "sha256": "6a5d48f71c157d4b481d0e6cb32516d5c7af4f280977dbb6714c0b7e375175b9"
+  },
+  "merchant-2026-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/merchant/country/india/2026/3.json",
+    "sha256": "14b1fc22da5a9c317f56917bd22ec671ec7582a4e526aeab8a4f6abf57b351f9"
+  },
+  "transaction-2026-3.json": {
+    "url": "https://raw.githubusercontent.com/PhonePe/pulse/1239e9fa2c930c9a985c8bc9ab7d68da23e0b71c/data/aggregated/transaction/country/india/2026/3.json",
+    "sha256": "2401f71365462d3ffc52a0b52860103aee67fb389d2931edb04b1f404df055e7"
+  }
+}

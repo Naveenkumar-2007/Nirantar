@@ -12,6 +12,8 @@ Bounds (the brief's "stopping rules"):
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -26,7 +28,9 @@ from nirantar.core.money import Money
 from nirantar.db.session import tenant_tx
 from nirantar.experiments import service as experiments
 from nirantar.mcp.gateway import ToolGateway
+from nirantar.payments.eligibility import NO_PENDING_OR_PAID
 from nirantar.recovery import queue
+from nirantar.recovery.financial_proof import current_evidence
 from nirantar.settings import templates
 
 AGENT = "recovery_batch"
@@ -142,6 +146,7 @@ def launch(engine: Engine, tenant_id: str, item_ids: list[str], *, name: str, ho
                        "st": "held_out" if arm == "holdout" else "planned",
                        "d": json.dumps({"display_name": x["display_name"], "language": x["language"],
                                         "attempts": x.get("attempts", 0), "state_at_launch": x["state"],
+                                        "prediction_id": x.get("prediction_id"),
                                         "expected_minor": x["expected_minor"]})})
     return {"batch_id": batch_id, "experiment_id": exp, "arms": arms, "ends_at": (now + timedelta(days=window_days))
             .isoformat()}
@@ -154,25 +159,24 @@ def treatment_items(engine: Engine, tenant_id: str, batch_id: str) -> list[str]:
             "AND state IN ('planned','denied') ORDER BY amount_minor DESC"), {"t": tenant_id, "b": batch_id})]
 
 
-def _batch_status(c: Connection, tenant_id: str, batch_id: str) -> str:
-    return str(c.execute(text("SELECT status FROM ops.recovery_batches WHERE tenant_id=:t AND batch_id=:b"),
-                         {"t": tenant_id, "b": batch_id}).scalar_one())
-
-
 def execute_item(engine: Engine, gateway: ToolGateway, tenant_id: str, batch_id: str, item_id: str,
                  now: datetime) -> dict[str, Any]:
     """Run one treatment item through the gateway. Idempotent per (batch, item, step): a retried activity never
     sends twice. Returns the state and, for a contact-window denial, when to try again."""
     with tenant_tx(tenant_id, engine) as c:
-        if _batch_status(c, tenant_id, batch_id) != "running":
+        batch_row = c.execute(text("SELECT status, ends_at, experiment_id FROM ops.recovery_batches "
+                                   "WHERE tenant_id=:t AND batch_id=:b"),
+                              {"t": tenant_id, "b": batch_id}).one()
+        if batch_row.status != "running" or now >= batch_row.ends_at:
             c.execute(text("UPDATE ops.recovery_batch_items SET state='stopped', updated_at=:n WHERE tenant_id=:t "
                            "AND batch_id=:b AND item_id=:i AND state IN ('planned','denied')"),
                       {"n": now, "t": tenant_id, "b": batch_id, "i": item_id})
             return {"state": "stopped"}
         it = c.execute(text("SELECT * FROM ops.recovery_batch_items WHERE tenant_id=:t AND batch_id=:b AND "
                             "item_id=:i"), {"t": tenant_id, "b": batch_id, "i": item_id}).one()
-        exp: str = c.execute(text("SELECT experiment_id FROM ops.recovery_batches WHERE tenant_id=:t AND batch_id=:b"),
-                        {"t": tenant_id, "b": batch_id}).scalar_one()
+        if it.arm != "treatment" or it.state not in ("planned", "denied"):
+            return {"state": it.state}
+        exp = batch_row.experiment_id
         paid = it.kind != "mandate" and c.execute(text(
             "SELECT status FROM billing.debits WHERE tenant_id=:t AND debit_id=:d"),
             {"t": tenant_id, "d": it.subject_id}).scalar_one() == "succeeded"
@@ -186,6 +190,29 @@ def execute_item(engine: Engine, gateway: ToolGateway, tenant_id: str, batch_id:
     action_ids: list[str] = list(it.action_ids or [])
     link_url = ""
     for st in _steps(item, body):
+        with tenant_tx(tenant_id, engine) as c:
+            current = c.execute(text(
+                "SELECT status, ends_at FROM ops.recovery_batches WHERE tenant_id=:t AND batch_id=:b"),
+                {"t": tenant_id, "b": batch_id}).one()
+            decision_time = max(now, gateway.clock.now())
+            halted = current.status != "running" or decision_time >= current.ends_at
+            pause = it.kind != "mandate" and c.scalar(text(
+                "SELECT NOT EXISTS (SELECT 1 FROM billing.debits d "  # noqa: S608 - static predicate only
+                "WHERE d.tenant_id=:t AND d.debit_id=:d "
+                "AND d.customer_id=:cu AND d.amount_minor=:amount AND d.currency='INR' "
+                "AND ((:kind='failed_debit' AND d.status='failed') OR "
+                "(:kind='at_risk_debit' AND d.status IN ('scheduled','notified'))) "
+                f"AND {NO_PENDING_OR_PAID}) "
+                "OR EXISTS (SELECT 1 FROM ops.promises WHERE tenant_id=:t AND debit_id=:d AND status='open')"),
+                {"t": tenant_id, "d": it.subject_id, "cu": it.customer_id, "amount": it.amount_minor,
+                 "kind": it.kind})
+            stale = it.kind == "at_risk_debit" and not queue.current_notice(
+                c, tenant_id, it.subject_id, detail.get("prediction_id"), decision_time)
+        if halted or pause or stale:
+            state = "stopped" if halted else "skipped"
+            reason = ("batch stopped or expired" if halted else "risk decision or notice no longer current" if stale
+                      else "open promise or debit no longer eligible")
+            return _record(engine, tenant_id, batch_id, item_id, state, action_ids, {"why": reason}, decision_time)
         args = dict(st.args)
         if st.tool == "comms.send_whatsapp":
             args["text"] = args["text"].replace(LINK_PLACEHOLDER, link_url)
@@ -231,18 +258,27 @@ def stop(engine: Engine, tenant_id: str, batch_id: str, actor: str, now: datetim
 
 
 # ---------------------------------------------------------------- outcomes and proof
-def _outcomes(c: Connection, batch_id: str, launched_at: datetime) -> dict[str, tuple[bool, int]]:
+def _outcomes(c: Connection, batch_id: str, launched_at: datetime, ends_at: datetime) -> dict[str, tuple[bool, int]]:
     """item_id → (recovered, ₹). Debits: the provider captured a payment for it after launch (webhook = provider
     truth; the debit is marked paid only after verification). Mandates: the repair case closed as repaired."""
     out: dict[str, tuple[bool, int]] = {}
     for r in c.execute(text(
             "SELECT i.item_id, i.kind, i.amount_minor, "
             "CASE WHEN i.kind='mandate' THEN (SELECT k.summary->>'outcome' = 'repaired' FROM ops.cases k WHERE "
-            "  k.tenant_id=i.tenant_id AND k.case_id=i.subject_id) "
-            "ELSE EXISTS (SELECT 1 FROM billing.debits d JOIN billing.payments p ON p.tenant_id=d.tenant_id AND "
+            "  k.tenant_id=i.tenant_id AND k.case_id=i.subject_id AND k.closed_at >= :l AND k.closed_at < :end) "
+            "ELSE EXISTS (SELECT 1 FROM billing.debits d JOIN billing.subscriptions s "
+            " ON s.tenant_id=d.tenant_id AND s.subscription_id=d.subscription_id AND s.customer_id=d.customer_id "
+            " JOIN billing.payments p ON p.provider=s.provider AND p.tenant_id=d.tenant_id AND "
             "  p.debit_id=d.debit_id WHERE d.tenant_id=i.tenant_id AND d.debit_id=i.subject_id AND "
-            "  d.status='succeeded' AND p.status='captured' AND coalesce(p.provider_created_at, p.created_at) >= :l) "
-            "END AS won FROM ops.recovery_batch_items i WHERE i.batch_id=:b"), {"l": launched_at, "b": batch_id}):
+            "  d.status='succeeded' AND p.provider_payment_id=d.provider_payment_id "
+            "  AND p.amount_minor=d.amount_minor AND p.amount_minor=i.amount_minor "
+            "  AND p.currency=d.currency AND p.currency='INR' AND p.customer_id=i.customer_id "
+            "  AND d.customer_id=i.customer_id "
+            "  AND p.status IN ('captured','partially_refunded','refunded') "
+            "  AND coalesce(p.capture_observed_at, p.provider_created_at, p.created_at) >= :l "
+            "  AND coalesce(p.capture_observed_at, p.provider_created_at, p.created_at) < :end) "
+            "END AS won FROM ops.recovery_batch_items i WHERE i.batch_id=:b"),
+            {"l": launched_at, "end": ends_at, "b": batch_id}):
         won = bool(r.won)
         out[r.item_id] = (won, int(r.amount_minor) if won and r.kind != "mandate" else 0)
     return out
@@ -253,16 +289,18 @@ def proof(conn: Connection, tenant_id: str, batch_id: str) -> dict[str, Any]:
                      {"t": tenant_id, "b": batch_id}).one_or_none()
     if b is None:
         raise BatchError("no such batch")
-    won = _outcomes(conn, batch_id, b.launched_at)
+    closed = b.status in ("completed", "stopped")
+    cutoff = min(b.ends_at, b.stopped_at) if b.stopped_at else b.ends_at
+    won = {} if closed else _outcomes(conn, batch_id, b.launched_at, cutoff)
     items = conn.execute(text("SELECT item_id, kind, subject_id, customer_id, amount_minor, arm, action, state, "
-                              "detail, action_ids, updated_at FROM ops.recovery_batch_items WHERE tenant_id=:t AND "
-                              "batch_id=:b ORDER BY arm DESC, amount_minor DESC"),
+                              "outcome, value_minor, detail, action_ids, updated_at FROM ops.recovery_batch_items "
+                              "WHERE tenant_id=:t AND batch_id=:b ORDER BY arm DESC, amount_minor DESC"),
                          {"t": tenant_id, "b": batch_id}).all()
     units: dict[str, dict[str, tuple[bool, int]]] = {"treatment": {}, "holdout": {}}
     states: dict[str, int] = {}
     rows = []
     for i in items:
-        ok, value = won.get(i.item_id, (False, 0))
+        ok, value = (i.outcome == "recovered", int(i.value_minor or 0)) if closed else won[i.item_id]
         prev = units[i.arm].get(i.customer_id, (False, 0))
         units[i.arm][i.customer_id] = (prev[0] or ok, prev[1] + value)     # unit = customer, as in experiments
         states[i.state] = states.get(i.state, 0) + 1
@@ -271,6 +309,22 @@ def proof(conn: Connection, tenant_id: str, batch_id: str) -> dict[str, Any]:
                      "display_name": d.get("display_name"), "amount_minor": int(i.amount_minor), "arm": i.arm,
                      "action": i.action, "state": i.state, "last": d.get("last"), "action_ids": list(i.action_ids),
                      "recovered": ok, "value_minor": value, "updated_at": i.updated_at.isoformat()})
+    evidence = conn.execute(text(
+        "SELECT i.item_id, p.provider, p.provider_payment_id, p.amount_minor, p.currency, p.status, "
+        "p.provider_created_at, p.created_at AS first_observed_at, p.capture_observed_at, p.raw_event_id "
+        "FROM ops.recovery_batch_items i JOIN billing.payments p "
+        "ON p.tenant_id=i.tenant_id AND p.debit_id=i.subject_id "
+        "WHERE i.tenant_id=:t AND i.batch_id=:b ORDER BY i.item_id, p.created_at, p.payment_id"),
+        {"t": tenant_id, "b": batch_id}).mappings().all()
+    by_item: dict[str, list[dict[str, Any]]] = {}
+    for payment in evidence:
+        record = dict(payment)
+        item_id = record.pop("item_id")
+        for field in ("provider_created_at", "first_observed_at", "capture_observed_at"):
+            record[field] = record[field].isoformat() if record[field] else None
+        by_item.setdefault(item_id, []).append(record)
+    for row in rows:
+        row["payment_evidence"] = by_item.get(row["item_id"], [])
     stats = experiments.incremental({arm: list(u.values()) for arm, u in units.items() if u}, min_per_arm=10)
     ids = [a for r in rows for a in r["action_ids"]]
     actions = [dict(a) for a in conn.execute(text(
@@ -287,6 +341,8 @@ def proof(conn: Connection, tenant_id: str, batch_id: str) -> dict[str, Any]:
         "states": states,
         "recovered": {arm: {"customers": len(u), "recovered": sum(ok for ok, _ in u.values()),
                             "value_minor": sum(v for _, v in u.values())} for arm, u in units.items()},
+        "financial_evidence": current_evidence(conn, tenant_id, batch_id, rows, b.launched_at, cutoff,
+                                               b.summary.get("cost_attestations", [])),
         "statistics": stats, "actions": actions, "items": rows}
 
 
@@ -294,6 +350,8 @@ def measure_and_close(engine: Engine, tenant_id: str, batch_id: str, now: dateti
     """End of the window (or after a stop): write each unit's verified outcome to the batch's experiment, so the
     platform-wide experiment analysis and the Overview see it too, and close the batch."""
     with tenant_tx(tenant_id, engine) as c:
+        c.execute(text("SELECT batch_id FROM ops.recovery_batches WHERE tenant_id=:t AND batch_id=:b FOR UPDATE"),
+                  {"t": tenant_id, "b": batch_id})
         report = proof(c, tenant_id, batch_id)
         b = report["batch"]
         if b["status"] in ("completed", "stopped"):
@@ -325,3 +383,25 @@ def batches(conn: Connection, limit: int = 50) -> list[dict[str, Any]]:
         "GROUP BY b.tenant_id, b.batch_id ORDER BY b.launched_at DESC LIMIT :l"), {"l": limit}).mappings().all()
     return [{**r, "launched_at": r["launched_at"].isoformat(), "ends_at": r["ends_at"].isoformat(),
              "holdout_pct": r["holdout_bp"] / 100} for r in rows]
+
+
+def export_csv(conn: Connection, tenant_id: str, batch_id: str) -> str:
+    """Finance export from the same tenant-scoped proof used by the API."""
+    report = proof(conn, tenant_id, batch_id)
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream)
+    writer.writerow(["batch_id", "item_id", "customer_id", "arm", "action_state", "recovered",
+                     "recovered_minor", "provider", "provider_payment_id", "payment_minor", "currency",
+                     "payment_status", "provider_created_at", "first_observed_at", "capture_observed_at",
+                     "raw_event_id"])
+    for item in report["items"]:
+        for index, payment in enumerate(item["payment_evidence"] or [{}]):
+            values = [batch_id, item["item_id"], item["customer_id"], item["arm"], item["state"],
+                      item["recovered"], item["value_minor"] if index == 0 else 0,
+                      *[payment.get(key, "") for key in (
+                          "provider", "provider_payment_id", "amount_minor", "currency", "status",
+                          "provider_created_at", "first_observed_at", "capture_observed_at", "raw_event_id")]]
+            # Prevent merchant-controlled text from becoming a spreadsheet formula.
+            writer.writerow(["'" + value if isinstance(value, str) and value.lstrip().startswith(
+                ("=", "+", "-", "@", "\t", "\r", "\n")) else value for value in values])
+    return stream.getvalue()

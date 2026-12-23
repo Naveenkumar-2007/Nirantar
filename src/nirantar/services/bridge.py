@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 import structlog
 from pydantic import ValidationError
+from redis.exceptions import RedisError
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
 from temporalio.client import Client
@@ -35,7 +36,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from nirantar.contracts.events import EventEnvelope
 from nirantar.db.session import tenant_tx
-from nirantar.events import DLQ_TOPIC, kafka_topic
+from nirantar.events import kafka_topic
 from nirantar.experiments.service import ensure_recovery_experiment
 from nirantar.payments.processing import process_raw_event
 from nirantar.payments.providers.resolver import provider_for
@@ -77,7 +78,7 @@ class RedisSeen:
         if r is None:
             import redis
 
-            r = redis.Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:26379/0"))
+            r = redis.Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"))  # same default as all
         self.r, self.ttl = r, ttl_s
 
     def seen(self, event_id: str) -> bool:
@@ -90,7 +91,7 @@ class RedisSeen:
 def is_transient(exc: BaseException) -> bool:
     if isinstance(exc, RPCError):
         return exc.status in TRANSIENT_RPC
-    return isinstance(exc, OperationalError | ConnectionError | TimeoutError)
+    return isinstance(exc, OperationalError | ConnectionError | TimeoutError | RedisError)
 
 
 def debit_timing(ops: Operations, scheduled_for: date) -> tuple[datetime, datetime]:
@@ -312,23 +313,29 @@ class BridgeRunner:
     async def process(self, raw: bytes, stop: asyncio.Event | None = None) -> str:
         try:
             ev = EventEnvelope.model_validate(json.loads(raw))
-        except (ValidationError, json.JSONDecodeError) as exc:
-            self._to_kafka_dlq(raw, f"invalid envelope: {exc}"[:500])
+        except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            await asyncio.to_thread(self._to_kafka_dlq, raw, f"invalid envelope: {type(exc).__name__}")
             self.bridge.stats["invalid"] += 1
             return "invalid"
         if self.only_tenants is not None and ev.tenant_id not in self.only_tenants:
             return "other_tenant"
-        if await asyncio.to_thread(self.seen.seen, ev.event_id):
-            self.bridge.stats["duplicate"] += 1
-            return "duplicate"
         attempts, backoff, last = 0, 0.5, ""
+        handled: str | None = None
         while True:
             try:
-                out = await self.bridge.handle(ev)
+                if handled is None:
+                    if await asyncio.to_thread(self.seen.seen, ev.event_id):
+                        self.bridge.stats["duplicate"] += 1
+                        return "duplicate"
+                    handled = await self.bridge.handle(ev)
+                # Once handling succeeded, retry only the acknowledgement on a Redis outage.
                 await asyncio.to_thread(self.seen.mark, ev.event_id)
-                return out
+                return handled
             except Exception as exc:  # classified below: outage → wait; bad event → dead-letter
-                last = f"{type(exc).__name__}: {exc}"[:1000]
+                last = type(exc).__name__
+                provider = ev.payload.get("provider")
+                if provider in ("razorpay", "cashfree", "mock"):
+                    last += f" ({provider})"
                 if is_transient(exc):
                     log.warning("bridge_infra_retry", event_type=ev.event_type, error=last[:200], backoff_s=backoff)
                     if stop is not None and stop.is_set():
@@ -349,7 +356,7 @@ class BridgeRunner:
             c.execute(text("INSERT INTO events.consumer_dead_letters (tenant_id, event_id, consumer, event_type, "
                            "error, envelope, attempts) VALUES (:t, :e, :c, :et, :err, CAST(:env AS jsonb), :a) "
                            "ON CONFLICT (tenant_id, consumer, event_id) DO UPDATE SET error=EXCLUDED.error, "
-                           "attempts=events.consumer_dead_letters.attempts + EXCLUDED.attempts"),
+                           "attempts=events.consumer_dead_letters.attempts + EXCLUDED.attempts, replayed_at=NULL"),
                       {"t": ev.tenant_id, "e": ev.event_id, "c": CONSUMER, "et": ev.event_type, "err": error,
                        "env": raw.decode(), "a": attempts})
         self._to_kafka_dlq(raw, error)
@@ -358,9 +365,11 @@ class BridgeRunner:
         if self.dlq_producer is None:
             log.error("bridge_invalid_event", error=error[:200])
             return
-        self.dlq_producer.produce(DLQ_TOPIC, key=CONSUMER.encode(), value=raw,
+        self.dlq_producer.produce(kafka_topic("dlq"), key=CONSUMER.encode(), value=raw,
                                   headers=[("consumer", CONSUMER.encode()), ("error", error[:500].encode())])
-        self.dlq_producer.flush(10.0)
+        if self.dlq_producer.flush(10.0) != 0:
+            # run_kafka commits only after process returns. Leave the offset uncommitted for retry.
+            raise RuntimeError("dead-letter delivery timed out")
 
     async def run_kafka(self, stop: asyncio.Event, bootstrap: str | None = None,
                         group_id: str = "nirantar-event-bridge", heartbeat: Any = None) -> None:
@@ -368,6 +377,9 @@ class BridgeRunner:
 
         consumer = Consumer({"bootstrap.servers": bootstrap or os.environ.get("KAFKA_BOOTSTRAP", "localhost:19092"),
                              "group.id": group_id, "enable.auto.commit": False,
+                             # A topic may first be created by the relay after this consumer subscribes.
+                             "topic.metadata.refresh.interval.ms": 5000,
+                             "metadata.max.age.ms": 15000,
                              # a NEW consumer group starts here; afterwards committed offsets rule. Production keeps
                              # "earliest" (no event lost); a dev box full of test tenants may start at "latest".
                              "auto.offset.reset": os.environ.get("NIRANTAR_BRIDGE_OFFSET_RESET", "earliest")})

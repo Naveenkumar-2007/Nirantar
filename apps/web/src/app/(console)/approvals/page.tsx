@@ -2,6 +2,7 @@ import { api } from "@/lib/api";
 import { ist } from "@/lib/format";
 import { Badge, Card, Empty, Mono, PageHeader } from "@/components/kit";
 import { DecideButtons } from "./decide-buttons";
+import Link from "next/link";
 
 type Approval = {
   approval_id: string; action_id: string; reason: string; status: string; requested_at: string; requested_by: string;
@@ -16,7 +17,8 @@ export default async function ApprovalsPage() {
   ]);
   return (
     <>
-      <PageHeader title="Approvals" subtitle="Maker-checker: agents propose, a human with approvals:decide approves. Tokens are scoped, expiring and single-use." />
+      <PageHeader title="Approvals" subtitle="Review agent proposals before execution. Approval tokens expire and can be used only once."
+        right={<Link className="text-sm font-medium text-primary underline" href="/approvals/voice-claims" prefetch={false}>Review reported payments →</Link>} />
       <div className="space-y-4">
         {pending.items.length === 0 && <Empty title="Nothing waiting for you" hint="Agents will queue money actions above your thresholds here." />}
         {pending.items.map((a) => (
@@ -26,7 +28,7 @@ export default async function ApprovalsPage() {
                 <div className="flex items-center gap-2"><Mono>{a.tool_name}</Mono><Badge>{a.status}</Badge></div>
                 <p className="mt-2 text-sm">{a.reason}</p>
                 <p className="mt-1 text-xs text-muted-foreground">Requested by {a.requested_by} · {ist(a.requested_at)} · expires {ist(a.expires_at)}</p>
-                <pre className="mt-2 max-w-xl overflow-auto rounded bg-muted p-2 text-xs">{JSON.stringify(a.params, null, 2)}</pre>
+                <pre className="mt-2 max-w-xl overflow-auto rounded bg-muted p-2 text-xs">{JSON.stringify(a.params,(key,value)=> /secret|password|token|card|cvv|account|phone|email|address|contact|recipient|message|authorization|api.key|signature|url|payload|customer.name/i.test(key)?"[hidden]":value,2)}</pre>
               </div>
               <DecideButtons approvalId={a.approval_id} />
             </div>

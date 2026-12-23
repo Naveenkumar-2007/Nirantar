@@ -1,0 +1,33 @@
+# Prometheus alert rules for Nirantar (ADR-0037). Scrape the services process: http://<host>:18090/metrics
+# Without Prometheus, set OPS_ALERT_WEBHOOK and the watchdog posts the same alerts itself.
+groups:
+  - name: nirantar
+    rules:
+      - alert: NirantarCheckCritical
+        expr: nirantar_check_red{severity="critical"} == 1
+        for: 0m
+        labels: {severity: critical}
+        annotations:
+          summary: "Nirantar {{ $labels.name }} is failing (value {{ $value }})"
+          runbook: "docs/runbooks/incident-response.md"
+      - alert: NirantarCheckWarning
+        expr: nirantar_check_red{severity="warning"} == 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Nirantar {{ $labels.name }} has been failing for 15 minutes"
+          runbook: "docs/runbooks/incident-response.md"
+      - alert: NirantarWatchdogSilent
+        expr: (time() - nirantar_watchdog_last_run_timestamp > 900) or absent(nirantar_watchdog_last_run_timestamp)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "The Nirantar watchdog has not run for 15 minutes (services process down?)"
+          runbook: "docs/runbooks/incident-response.md"
+      - alert: NirantarAlertDeliveryDelayed
+        expr: nirantar_watchdog_pending_alerts > 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "Nirantar has undelivered operational alerts"
+          runbook: "docs/runbooks/incident-response.md"

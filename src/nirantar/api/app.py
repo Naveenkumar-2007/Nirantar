@@ -12,31 +12,32 @@ import hmac
 import json
 import logging
 import os
-import time
-import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
 
 from nirantar.api import queries
 from nirantar.api.deps import (
+    ReadTransaction,
     Services,
     current_identity,
     default_services,
     platform_admin,
+    read_transaction,
     require,
     services,
     tenant_conn,
 )
 from nirantar.approvals.service import ApprovalError, decide
 from nirantar.audit.chain import AuditChain
+from nirantar.core.build import MIGRATION, identity
 from nirantar.core.clock import FixedClock
 from nirantar.core.ids import new_id
 from nirantar.db.session import tenant_tx
@@ -54,6 +55,29 @@ from nirantar.settings.schema import NAMESPACES
 
 REPO = Path(__file__).resolve().parents[3]
 MAX_LIMIT = 100
+
+
+class HoldReviewIn(BaseModel):
+    evidence_ref: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+
+
+class CaseAssignmentIn(BaseModel):
+    assignee: str | None = Field(default=None, min_length=1, max_length=200)
+    expected_assignee: str | None = Field(default=None, min_length=1, max_length=200)
+    note: str = Field(min_length=1, max_length=1000)
+
+
+class BankMatchIn(BaseModel):
+    credits: list[dict[str, Any]] | None = Field(default=None, min_length=1, max_length=5000)
+    statement_csv: str | None = Field(default=None, min_length=1, max_length=2_500_000)
+    approved_splits: list[list[str]] = Field(default_factory=list, max_length=2500)
+    evidence_ref: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+
+
+class ActionResolutionIn(BaseModel):
+    outcome: Literal["confirmed_executed", "confirmed_not_executed"]
+    evidence_ref: str = Field(min_length=1, max_length=1000)
+    provider_ref: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class DecideIn(BaseModel):
@@ -152,6 +176,15 @@ class InvoiceStatusIn(BaseModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
+class BatchCostIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    channel_minor: int = Field(strict=True, ge=0, le=10**12)
+    inference_minor: int = Field(strict=True, ge=0, le=10**12)
+    operator_minor: int = Field(strict=True, ge=0, le=10**12)
+    evidence_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    replaces: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
 class BatchItemsIn(BaseModel):
     item_ids: list[str] = Field(min_length=1, max_length=500)
 
@@ -206,8 +239,7 @@ def approval_executor(s: Services) -> Any:
 
 def _migration_head() -> str:
     """The newest migration shipped with this build (file names start with the revision id)."""
-    versions = Path(__file__).resolve().parent.parent / "db" / "migrations" / "versions"
-    return max(p.name.split("_", 1)[0] for p in versions.glob("[0-9]*_*.py"))
+    return MIGRATION
 
 
 def create_app(svc: Services | None = None) -> FastAPI:
@@ -218,34 +250,17 @@ def create_app(svc: Services | None = None) -> FastAPI:
     app.state.services = svc or default_services()
     s_root: Services = app.state.services
     app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(","),
-                       allow_methods=["GET", "POST", "PUT"], allow_headers=["Authorization", "Content-Type"])
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type", "Idempotency-Key"])
 
     @app.exception_handler(queries.BadCursor)
     async def bad_cursor(_: Request, exc: queries.BadCursor) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
-    from nirantar.api.ratelimit import RateLimiter
+    from nirantar.api.ratelimit import RateLimiter, RequestControls
 
-    limiter: RateLimiter = app.state.services.extra.get("rate_limiter") or RateLimiter()
-
-    @app.middleware("http")
-    async def rate_limit(request: Request, call_next: Any) -> Any:
-        """Unauthenticated surfaces only (pay page, webhooks); signed-in traffic is bounded by identity instead."""
-        client = request.client.host if request.client else "unknown"
-        ok, retry = limiter.allow(request.url.path, request.method, client)
-        if not ok:
-            return JSONResponse({"detail": "too many requests"}, status_code=429,
-                                headers={"Retry-After": str(retry)})
-        return await call_next(request)
-
-    @app.middleware("http")
-    async def request_id(request: Request, call_next: Any) -> Any:
-        rid = request.headers.get("x-request-id") or uuid.uuid4().hex
-        t0 = time.perf_counter()
-        response = await call_next(request)
-        response.headers["x-request-id"] = rid
-        response.headers["x-response-ms"] = str(int((time.perf_counter() - t0) * 1000))
-        return response
+    limiter = app.state.services.extra.get("rate_limiter") or RateLimiter()
+    app.add_middleware(RequestControls, limiter=limiter)
 
     @app.get("/health")
     def health(s: Services = Depends(services)) -> dict[str, Any]:
@@ -257,9 +272,10 @@ def create_app(svc: Services | None = None) -> FastAPI:
             db = f"error: {type(exc).__name__}"
         return {"status": "ok" if db == "ok" else "degraded", "db": db}
 
-    from nirantar.api import checkout_routes
+    from nirantar.api import checkout_routes, setu_routes
 
     checkout_routes.mount(app)
+    setu_routes.mount(app)
     from nirantar.api import automation_routes
 
     automation_routes.mount(app)
@@ -279,19 +295,20 @@ def create_app(svc: Services | None = None) -> FastAPI:
 
     @app.get("/version")
     def version() -> dict[str, Any]:
-        return {"service": "nirantar-api", "build": os.environ.get("NIRANTAR_BUILD_ID", "dev"),
-                "environment": os.environ.get("NIRANTAR_ENV", "local"), "migration": _migration_head(),
-                "demo": os.environ.get("NIRANTAR_DEMO") == "1"}
+        return {**identity("nirantar-api"), "demo": os.environ.get("NIRANTAR_DEMO") == "1"}
 
     # ------------------------------------------------------------- merchant API
     @app.get("/v1/overview")
-    def overview(c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
-        return queries.overview(c, datetime.now(UTC))
+    def overview(tx: ReadTransaction = Depends(read_transaction)) -> dict[str, Any]:
+        # Keep checkout, query and release on one worker, before response serialization.
+        with tx as (_, c):
+            return queries.overview(c, datetime.now(UTC))
 
     @app.get("/v1/debits")
     def debits(status: str | None = None, limit: int = Query(25, ge=1, le=MAX_LIMIT), cursor: str | None = None,
-               c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
-        return queries.debits(c, status, limit, cursor)
+               tx: ReadTransaction = Depends(read_transaction)) -> dict[str, Any]:
+        with tx as (_, c):
+            return queries.debits(c, status, limit, cursor)
 
     @app.get("/v1/debits/{debit_id}")
     def debit_detail(debit_id: str, c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
@@ -462,12 +479,14 @@ def create_app(svc: Services | None = None) -> FastAPI:
         return {"subscription_id": subscription_id, "status": "cancelled", "debits_cancelled": n}
 
     @app.post("/v1/debits/{debit_id}/payment-request")
-    def debit_payment_request(debit_id: str, p: Principal = Depends(require(Permission.SUBSCRIPTIONS_WRITE)),
+    def debit_payment_request(debit_id: str, send: bool = Query(True),
+                              p: Principal = Depends(require(Permission.SUBSCRIPTIONS_WRITE)),
                               s: Services = Depends(services)) -> dict[str, Any]:
-        """Send (or re-send) the payment link for a debit now, through the gateway as the billing agent."""
+        """Send (or re-send) the payment link for a debit now, through the gateway as the billing agent.
+        `send=false` only creates the link / pay page (to share yourself or show as a QR): nobody is contacted."""
         gw: ToolGateway = s.extra.get("billing_gateway") or approval_executor(s).gateway(p.tenant_id, "billing_agent")
         r = gw.call(tenant_id=p.tenant_id, agent_id="billing_agent", tool_name="billing.send_payment_request",
-                    args={"debit_id": debit_id}, idempotency_key=new_id("prq"))
+                    args={"debit_id": debit_id, "send": send}, idempotency_key=new_id("prq"))
         if r.status != "executed":
             why = [h.message for h in r.decision.hits] if r.decision else []
             raise HTTPException(409, {"status": r.status, "reason": r.error or r.output.get("error") or "; ".join(why)
@@ -633,12 +652,16 @@ def create_app(svc: Services | None = None) -> FastAPI:
         injected = s_root.extra.get("voice_speech")
         if injected is not None:
             return injected
+        if os.environ.get("NIRANTAR_VOICE_REALTIME") == "1":
+            from nirantar.voice.realtime import RealtimeSpeech
+
+            return RealtimeSpeech()
         from nirantar.voice.providers import SarvamSpeech
 
         return SarvamSpeech()
 
     def _voice_action(ctx: dict[str, Any], action: str) -> None:
-        """The caller promised: send the payment link on WhatsApp right away (they asked for it)."""
+        """Only an explicit link request reaches the separate billing policy gateway."""
         if action != "send_link" or not ctx.get("debit_id"):
             return
         gw: ToolGateway = s_root.extra.get("billing_gateway") or approval_executor(s_root).gateway(
@@ -647,42 +670,123 @@ def create_app(svc: Services | None = None) -> FastAPI:
                 args={"debit_id": ctx["debit_id"], "occasion": "promise"},
                 idempotency_key=f"voice-link:{ctx['call_id']}")
 
-    def _voice_finish(ctx: dict[str, Any], record: Any, intent: str | None) -> None:
+    def _voice_finish(ctx: dict[str, Any], record: Any, intent: str | None) -> bool:
         from nirantar.voice import calls
 
-        calls.finish(s_root.engine, ctx, record.turns, intent, datetime.now(UTC))
+        result = calls.finish(s_root.engine, ctx, record.turns, intent, datetime.now(UTC))
+        return not result.get("duplicate")
 
     if os.environ.get("SARVAM_API_KEY") or s_root.extra.get("voice_speech") is not None:
+        from nirantar.llm.usage import llm_scope as _llm_scope
         from nirantar.voice import calls as _calls
         from nirantar.voice.gateway import build_app as _voice_gateway
+        from nirantar.voice.understand import understand as _understand
 
-        _voice_gateway(_voice_speech, _voice_action,
+        def _voice_understand(said: str, lang: str, rule: str, tenant_id: str = "") -> tuple[str, str | None, str]:
+            if not tenant_id:
+                return _understand(said, lang, None, rule, tier="voice")
+            with _llm_scope(s_root.engine, tenant_id):
+                return _understand(said, lang, s_root.llm, rule, tier="voice")
+
+        def _voice_scripts(params: dict[str, Any], language: str) -> dict[str, str]:
+            from nirantar.voice.turn import tenant_scripts
+
+            tenant = params["tenant_id"]
+            with tenant_tx(tenant, s_root.engine) as conn:
+                return tenant_scripts(conn, tenant, language)
+
+        _voice_gateway(_voice_speech, _voice_action, scripts_for=_voice_scripts,
                        context_for=lambda token: _calls.context(s_root.engine, token),
-                       on_finish=_voice_finish, app=app)
+                       on_finish=_voice_finish, app=app,
+                       understand=_voice_understand)
+
+    if os.environ.get("NIRANTAR_ENV", "local") in ("local", "test"):
+        @app.get("/voice/softphone", include_in_schema=False)
+        def softphone() -> HTMLResponse:
+            """Local only: a browser stand-in for a phone call (mic and speaker ↔ the voice gateway). It can only
+            join a call we created — the page needs that call's signed token."""
+            return HTMLResponse((Path(__file__).resolve().parents[1] / "voice" / "softphone.html").read_text(
+                encoding="utf-8"))
 
     @app.post("/webhooks/exotel/{tenant_id}")
     async def exotel_status(tenant_id: str, request: Request) -> dict[str, Any]:
         """Exotel call status (terminal events). Unsigned by Exotel, so it can only move a call WE placed in this
         business to a terminal status — it never creates calls or touches money."""
-        from nirantar.voice.exotel import STATUS
+        import asyncio
+
+        from nirantar.core.errors import TenantIsolationError
+        from nirantar.core.tenancy import validate_tenant_id
+        from nirantar.voice.exotel import STATUS, ExotelClient
+
+        try:
+            validate_tenant_id(tenant_id)
+        except TenantIsolationError as exc:
+            raise HTTPException(400, "invalid callback") from exc
 
         try:
             body = await request.json()
         except ValueError:
             form = await request.form()
             body = dict(form)
+        if not isinstance(body, dict):
+            raise HTTPException(400, "invalid callback")
         sid = str(body.get("CallSid") or "")
         status = STATUS.get(str(body.get("Status") or "").lower())
-        if not sid or status is None or not tenant_id.startswith("ten_"):
+        if not sid or status not in ("completed", "no_answer", "busy", "failed", "canceled"):
             raise HTTPException(400, "unrecognised callback")
+        verified = False
+        if os.getenv("NIRANTAR_ENV") == "production" or "exotel_status_client" in s_root.extra:
+            with tenant_tx(tenant_id, s_root.engine) as c:
+                if not c.scalar(text("SELECT 1 FROM comms.calls WHERE provider='exotel' AND call_sid=:sid "
+                                     "AND ended_at IS NULL"), {"sid": sid}):
+                    return {"updated": 0}
+            exotel = s_root.extra.get("exotel_status_client") or ExotelClient.from_env()
+            if exotel is None:
+                raise HTTPException(503, "call verification unavailable")
+            try:
+                truth = await asyncio.to_thread(exotel.get_call, sid)
+            except Exception as exc:
+                raise HTTPException(503, "call verification unavailable") from exc
+            if (not isinstance(truth, dict) or truth.get("Sid") != sid
+                    or STATUS.get(str(truth.get("Status")).lower()) != status):
+                raise HTTPException(409, "call status not confirmed")
+            body, verified = truth, True
         duration = body.get("ConversationDuration") or body.get("Duration")
+        seconds = str(duration or "0")
+        if not seconds.isascii() or not seconds.isdigit() or len(seconds) > 6:
+            raise HTTPException(400, "invalid call duration")
         with tenant_tx(tenant_id, s_root.engine) as c:
             n = c.execute(text(
                 "UPDATE comms.calls SET status=:s, duration_s=coalesce(:d, duration_s), ended_at=coalesce(ended_at, "
                 "now()) WHERE tenant_id=:t AND provider='exotel' AND call_sid=:sid AND status NOT IN "
                 "('completed','no_answer','busy','failed','canceled')"),
-                {"s": status, "d": int(duration) if str(duration or "").isdigit() else None, "t": tenant_id,
+                {"s": status, "d": int(seconds) if duration is not None else None, "t": tenant_id,
                  "sid": sid}).rowcount
+            if n:
+                AuditChain(SqlAuditStore(c)).append(tenant_id, "system:exotel", "call.terminal",
+                                                   {"call_sid": sid, "status": status, "verified": verified})
+        return {"updated": n}
+
+    @app.post("/webhooks/exotel-sms/{tenant_id}")
+    async def exotel_sms_status(tenant_id: str, request: Request) -> dict[str, Any]:
+        """Exotel SMS delivery report (ADR-0036). Unsigned, so it can only move an SMS WE sent in this business
+        forward (sent → delivered / failed) — never create one, never move it back."""
+        from nirantar.channels.sms import STATUS as SMS_STATUS
+
+        try:
+            body = await request.json()
+        except ValueError:
+            body = dict(await request.form())
+        sid = str(body.get("SmsSid") or "")
+        status = SMS_STATUS.get(str(body.get("Status") or "").lower())
+        if not sid or status is None or not tenant_id.startswith("ten_"):
+            raise HTTPException(400, "unrecognised callback")
+        with tenant_tx(tenant_id, s_root.engine) as c:
+            n = c.execute(text(
+                "UPDATE comms.messages SET status=:s, error_code=:e, updated_at=now() WHERE tenant_id=:t AND "
+                "channel='sms' AND message_id=:m AND status='sent'"),
+                {"s": status, "e": (str(body.get("DetailedStatus") or "")[:60] or None) if status == "failed"
+                 else None, "t": tenant_id, "m": sid}).rowcount
         return {"updated": n}
 
     @app.get("/v1/today")
@@ -717,8 +821,25 @@ def create_app(svc: Services | None = None) -> FastAPI:
 
         client = s.extra.get("temporal")
         if client is None:
-            client = s.extra["temporal"] = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
+            client = s.extra["temporal"] = await Client.connect(
+                os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"),
+                namespace=os.environ.get("TEMPORAL_NAMESPACE", "default"),
+            )
         return client
+
+    @app.get("/v1/recovery/failure-report")
+    def recovery_failure_report(days: int = Query(90, ge=1, le=365),
+                                p: Principal = Depends(require(Permission.AUDIT_READ)),
+                                c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        """Read-only INR cohort by first verified failure. No messages, retries or inferred uplift."""
+        from nirantar.recovery.history import failure_report
+
+        report = failure_report(c, datetime.now(UTC), days)
+        sandbox = c.scalar(text("SELECT EXISTS (SELECT 1 FROM core.provider_accounts WHERE tenant_id=:t "
+                                "AND (provider='mock' OR mode='test')) OR EXISTS (SELECT 1 FROM core.tenants "
+                                "WHERE tenant_id=:t AND (settings->>'synthetic'='true' OR settings->>'demo'='true'))"),
+                           {"t": p.tenant_id})
+        return {**report, "source": "test_or_mixed" if sandbox else "tenant_records"}
 
     @app.get("/v1/recovery/queue")
     def recovery_queue(min_risk: float = Query(0.3, ge=0.05, le=0.95), c: Connection = Depends(tenant_conn)
@@ -781,6 +902,237 @@ def create_app(svc: Services | None = None) -> FastAPI:
         await _asyncio.to_thread(_record)
         return {**out, "workflow_id": wid, "status": "running"}
 
+    @app.get("/v1/finance/voice-payment-claims")
+    def review_voice_claims(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                            p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                            c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        from nirantar.voice.payment_review import payment_claims
+
+        return payment_claims(c, p.tenant_id, limit, offset)
+
+    @app.post("/v1/finance/payments/{payment_id}/recheck")
+    def recheck_payment(payment_id: str, snapshot_id: str | None = Query(None, min_length=1, max_length=100),
+                        p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                        s: Services = Depends(services), c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        """Audit a fresh provider read. Never mutate payment, ledger or case state."""
+        from nirantar.core.money import Money
+        from nirantar.core.payment_mode import payment_mode
+        from nirantar.payments.providers.resolver import ProviderNotConfigured, ProviderResolver, provider_for
+        from nirantar.verifier.payments import verify_capture
+
+        local = c.execute(text(
+            "SELECT provider,provider_payment_id,amount_minor,currency,status FROM billing.payments "
+            "WHERE tenant_id=:t AND payment_id=:id"), {"t": p.tenant_id, "id": payment_id}).one_or_none()
+        if not local:
+            raise HTTPException(404, "payment not found")
+        saved = None
+        if snapshot_id:
+            saved = c.scalar(text("SELECT report FROM billing.settlement_snapshots WHERE tenant_id=:t "
+                                  "AND snapshot_id=:s AND provider=:p"),
+                             {"t": p.tenant_id, "s": snapshot_id, "p": local.provider})
+            if saved is None:
+                raise HTTPException(404, "provider snapshot not found")
+        try:
+            adapter = provider_for(s.provider or ProviderResolver(s.engine), p.tenant_id, local.provider)
+        except (ValueError, ProviderNotConfigured) as exc:
+            raise HTTPException(409, "payment account unavailable") from exc
+        if adapter.name != local.provider:
+            raise HTTPException(409, "payment account mismatch")
+        check = verify_capture(adapter, local.provider_payment_id, Money(local.amount_minor, local.currency))
+        matches = check.verified and local.status == check.observed_status
+        result: dict[str, Any] = {"payment_id": payment_id, "provider": local.provider, "mode": payment_mode(),
+                  "local_status": local.status, "observed_status": check.observed_status,
+                  "capture_matches": matches, "requires_review": not matches,
+                  "reason": "status_mismatch" if check.verified and not matches else check.reason,
+                  "evidence_hash": check.evidence_hash, "settlement_checked": False}
+        if saved is not None:
+            rows = [r for r in saved.get("items", []) if r.get("type") == "payment"
+                    and r.get("entity_id") == local.provider_payment_id]
+            state = "missing" if not rows else "ambiguous"
+            if len(rows) == 1:
+                row = rows[0]
+                if row.get("settled") is not True:
+                    state = "pending"
+                elif not row.get("settlement_id") or not (row.get("settlement_utr") or "").strip():
+                    state = "missing_reference"
+                elif (not matches or row.get("amount") != local.amount_minor or row.get("currency") != local.currency
+                      or row.get("local_payment_id") != payment_id or row.get("match") != "matched"):
+                    state = "mismatch"
+                else:
+                    state = "matched"
+            result.update(snapshot_id=snapshot_id, settlement_checked=True, settlement_state=state,
+                          requires_review=state != "matched", bank_credit_verified=False)
+        AuditChain(SqlAuditStore(c)).append(p.tenant_id, _actor(p), "payment.rechecked", result)
+        return result
+
+    @app.get("/v1/finance/settlements")
+    def settlement_report(year: int = Query(ge=2000, le=9999), month: int = Query(ge=1, le=12),
+                          p: Principal = Depends(require(Permission.READ)),
+                          s: Services = Depends(services)) -> dict[str, Any]:
+        from nirantar.payments.domain import ProviderError
+        from nirantar.payments.providers.resolver import ProviderNotConfigured, ProviderResolver, provider_for
+        from nirantar.payments.settlements import report
+
+        try:
+            provider = provider_for(s.provider or ProviderResolver(s.engine), p.tenant_id)
+            return report(s.engine, p.tenant_id, provider, year, month)
+        except (ValueError, ProviderNotConfigured) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ProviderError as exc:
+            raise HTTPException(502, "provider settlement report unavailable") from exc
+
+    @app.post("/v1/finance/settlements/snapshots")
+    def settlement_snapshot(year: int = Query(ge=2000, le=9999), month: int = Query(ge=1, le=12),
+                            p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                            s: Services = Depends(services)) -> dict[str, Any]:
+        from nirantar.payments.domain import ProviderError
+        from nirantar.payments.providers.resolver import ProviderNotConfigured, ProviderResolver, provider_for
+        from nirantar.payments.settlements import snapshot
+
+        try:
+            provider = provider_for(s.provider or ProviderResolver(s.engine), p.tenant_id)
+            return snapshot(s.engine, p.tenant_id, provider, year, month)
+        except (ValueError, ProviderNotConfigured) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ProviderError as exc:
+            raise HTTPException(502, "provider settlement report unavailable") from exc
+
+    @app.get("/v1/finance/settlements/snapshots/{snapshot_id}")
+    def saved_settlement(snapshot_id: str, c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        row = c.execute(text("SELECT snapshot_id, created_at, report FROM billing.settlement_snapshots "
+                             "WHERE snapshot_id=:id"), {"id": snapshot_id}).one_or_none()
+        if row is None:
+            raise HTTPException(404, "settlement snapshot not found")
+        return {**row.report, "snapshot_id": row.snapshot_id, "observed_at": row.created_at.isoformat()}
+
+    @app.post("/v1/finance/settlements/snapshots/{snapshot_id}/match-bank")
+    def match_bank(snapshot_id: str, body: BankMatchIn,
+                   p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                   c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        import hashlib
+
+        from nirantar.payments.bank_matching import BankCredit, guard_bank_evidence, match_credits, parse_statement
+
+        saved = c.execute(text("SELECT report FROM billing.settlement_snapshots WHERE snapshot_id=:id"),
+                          {"id": snapshot_id}).scalar_one_or_none()
+        if saved is None:
+            raise HTTPException(404, "settlement snapshot not found")
+        if (body.statement_csv is None) == (body.credits is None):
+            raise HTTPException(422, "supply exactly one of credits or statement_csv")
+        try:
+            if body.statement_csv is not None:
+                credits = parse_statement(body.statement_csv)
+                raw = body.statement_csv.encode("utf-8")
+            else:
+                credits = [BankCredit.model_validate(row) for row in body.credits or []]
+                raw = json.dumps([entry.model_dump() for entry in credits], sort_keys=True).encode()
+            result = match_credits(saved, credits, approved_splits=body.approved_splits)
+            result["evidence_sha256"] = hashlib.sha256(raw).hexdigest()
+            result["approved_splits"] = body.approved_splits
+        except ValueError as exc:
+            raise HTTPException(422, "invalid bank entries or duplicate references") from exc
+        from nirantar.core.canonical import sha256_hex
+
+        result["local_exceptions"] = [item["entity_id"] for item in saved["items"]
+                                      if item.get("match") not in ("matched", "refund_matched")]
+        result["requires_review"] = bool(result["local_exceptions"]) or not result["all_matched"]
+        digest = sha256_hex({"evidence": result["evidence_sha256"], "ref": body.evidence_ref,
+                             "splits": body.approved_splits})
+        guard_bank_evidence(c, p.tenant_id, snapshot_id, saved, result)
+        params = {"t": p.tenant_id, "id": new_id("cmp"), "s": snapshot_id, "a": _actor(p),
+                  "ref": body.evidence_ref, "h": digest, "result": json.dumps(result)}
+        created = c.execute(text(
+            "INSERT INTO billing.bank_comparisons (tenant_id,comparison_id,snapshot_id,actor,evidence_ref,"
+            "request_hash,result) VALUES (:t,:id,:s,:a,:ref,:h,CAST(:result AS jsonb)) "
+            "ON CONFLICT (tenant_id,snapshot_id,request_hash) DO NOTHING RETURNING comparison_id"), params).first()
+        if created:
+            AuditChain(SqlAuditStore(c)).append(p.tenant_id, _actor(p), "settlement.bank_compared",
+                                               {"snapshot_id": snapshot_id, "comparison_id": params["id"],
+                                                "evidence_ref": body.evidence_ref, "result": result})
+        row = c.execute(text("SELECT comparison_id,result,created_at FROM billing.bank_comparisons "
+                             "WHERE tenant_id=:t AND snapshot_id=:s AND request_hash=:h"), params).one()
+        return {**row.result, "snapshot_id": snapshot_id, "evidence_ref": body.evidence_ref,
+                "comparison_id": row.comparison_id, "created_at": row.created_at.isoformat()}
+
+    @app.get("/v1/finance/settlements/bank-review")
+    def bank_review(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+                    p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                    c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        """Latest comparison per snapshot, with exception counts and no bank identifiers."""
+        from nirantar.payments.bank_matching import review_queue
+
+        return review_queue(c, p.tenant_id, limit, offset)
+
+    @app.get("/v1/finance/settlements/snapshots/{snapshot_id}/bank-comparisons")
+    def comparisons(snapshot_id: str, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+                    p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                    c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        params = {"t": p.tenant_id, "s": snapshot_id, "limit": limit, "offset": offset}
+        if not c.execute(text("SELECT 1 FROM billing.settlement_snapshots WHERE tenant_id=:t AND snapshot_id=:s"),
+                         params).first():
+            raise HTTPException(404, "settlement snapshot not found")
+        rows = c.execute(text("SELECT comparison_id,actor,created_at,evidence_ref,result FROM billing.bank_comparisons "
+                              "WHERE tenant_id=:t AND snapshot_id=:s ORDER BY created_at DESC,comparison_id DESC "
+                              "LIMIT :limit OFFSET :offset"), params).mappings()
+        return {"snapshot_id": snapshot_id, "items": [dict(row) for row in rows]}
+
+    @app.get("/v1/cases")
+    def operation_cases(status: Literal["open", "waiting", "escalated", "resolved", "closed"] | None = None,
+                        limit: int = Query(default=100, ge=1, le=500),
+                        c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        rows = c.execute(text(
+            "SELECT case_id,kind,subject_id,customer_id,status,workflow_id,summary,opened_at,closed_at "
+            "FROM ops.cases WHERE (CAST(:status AS text) IS NULL OR status=:status) "
+            "ORDER BY opened_at DESC, case_id LIMIT :limit"), {"status": status, "limit": limit}).mappings()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post("/v1/cases/{case_id}/release-contact-hold")
+    def review_hold(case_id: str, body: HoldReviewIn,
+                    p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                    c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        from nirantar.ops.cases import release_contact_hold
+
+        try:
+            return release_contact_hold(c, p.tenant_id, case_id, _actor(p), body.evidence_ref.strip())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/v1/cases/{case_id}/assign")
+    def assign_case(case_id: str, body: CaseAssignmentIn,
+                    p: Principal = Depends(require(Permission.AGENTS_OPERATE)),
+                    c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        from nirantar.ops.cases import assign
+
+        try:
+            return assign(c, p.tenant_id, case_id, body.assignee, _actor(p), body.note, body.expected_assignee)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/v1/actions/uncertain")
+    def uncertain_actions(c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        rows = c.execute(text(
+            "SELECT action_id, agent_id, tool_name, status, provider_request_id, updated_at, result "
+            "FROM ops.actions WHERE status='failed' OR "
+            "(status='executing' AND updated_at < now() - interval '10 minutes') "
+            "ORDER BY updated_at LIMIT 200")).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post("/v1/actions/{action_id}/resolve")
+    def resolve_action(action_id: str, body: ActionResolutionIn,
+                       p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                       c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        from nirantar.ops.action_resolution import ResolutionError, resolve
+
+        try:
+            return resolve(c, p.tenant_id, action_id, actor=_actor(p), outcome=body.outcome,
+                           evidence_ref=body.evidence_ref, provider_ref=body.provider_ref, now=datetime.now(UTC))
+        except ResolutionError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.get("/v1/recovery/batches")
     def recovery_batches(c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
         from nirantar.recovery import batch
@@ -803,6 +1155,50 @@ def create_app(svc: Services | None = None) -> FastAPI:
         except AuditChainBroken as exc:
             report["audit"] = {"valid": False, "error": str(exc)}
         return report
+
+    @app.post("/v1/recovery/batches/{batch_id}/costs")
+    def attest_costs(batch_id: str, body: BatchCostIn,
+                     p: Principal = Depends(require(Permission.APPROVALS_DECIDE)),
+                     c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        """Finance attestation for a closed INR treatment cohort. Never initiates a payment."""
+        from nirantar.core.canonical import sha256_hex
+
+        params = {"t": p.tenant_id, "b": batch_id}
+        row = c.execute(text("SELECT status,summary FROM ops.recovery_batches WHERE tenant_id=:t "
+                             "AND batch_id=:b FOR UPDATE"), params).one_or_none()
+        if row is None:
+            raise HTTPException(404, "batch not found")
+        if row.status not in ("completed", "stopped"):
+            raise HTTPException(409, "close the batch before attesting costs")
+        history = row.summary.get("cost_attestations", [])
+        payload = body.model_dump()
+        receipt = sha256_hex([p.tenant_id, batch_id, payload])
+        for prior in history:
+            if prior["receipt"] == receipt:
+                return {**prior, "current": prior == history[-1]}
+        if body.replaces != (history[-1]["receipt"] if history else None):
+            raise HTTPException(409, "refresh the current cost receipt before submitting a correction")
+        record = {**payload, "receipt": receipt, "actor": _actor(p), "at": datetime.now(UTC).isoformat(),
+                  "total_minor": body.channel_minor + body.inference_minor + body.operator_minor}
+        c.execute(text("UPDATE ops.recovery_batches SET summary=jsonb_set(summary,'{cost_attestations}',"
+                       "CAST(:history AS jsonb)) WHERE tenant_id=:t AND batch_id=:b"),
+                  {**params, "history": json.dumps([*history, record])})
+        AuditChain(SqlAuditStore(c)).append(p.tenant_id, _actor(p), "recovery.cost_attested",
+                                           {"batch_id": batch_id, "record": record})
+        return {**record, "current": True}
+
+    @app.get("/v1/recovery/batches/{batch_id}/export.csv")
+    def recovery_export(batch_id: str, p: Principal = Depends(require(Permission.READ)),
+                        c: Connection = Depends(tenant_conn)) -> Response:
+        from nirantar.recovery import batch
+
+        try:
+            content = batch.export_csv(c, p.tenant_id, batch_id)
+        except batch.BatchError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return Response(content=content, media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="recovery-batch.csv"',
+                                 "Cache-Control": "no-store"})
 
     @app.post("/v1/recovery/batches/{batch_id}/stop")
     async def recovery_stop(batch_id: str, p: Principal = Depends(require(Permission.AGENTS_OPERATE)),
@@ -916,15 +1312,40 @@ def create_app(svc: Services | None = None) -> FastAPI:
     def ask(body: AskIn, p: Principal = Depends(require(Permission.READ)),
             s: Services = Depends(services)) -> dict[str, Any]:
         from nirantar.rag.answer import answer
-        from nirantar.rag.store import retrieve
+        from nirantar.rag.store import retrieve_compliance
 
         if s.llm is None:
             raise HTTPException(503, "assistant unavailable: no LLM configured")
         with tenant_tx(p.tenant_id, s.engine) as c:
-            hits = retrieve(c, body.question, k=5)
-        res = answer(body.question, hits, s.llm)
+            # the binding rules first, product context after (measured: recall@5 0.81 → 0.96, evals/rag)
+            hits = retrieve_compliance(c, body.question, k=5)
+        from nirantar.llm.usage import llm_scope
+
+        with llm_scope(s.engine, p.tenant_id):
+            res = answer(body.question, hits, s.llm)
         return {"status": res.status, "answer": res.answer, "citations": res.citations,
                 "rejected_citations": res.rejected_citations}
+
+    @app.post("/v1/copilot/ask")
+    def copilot_ask(body: AskIn, p: Principal = Depends(require(Permission.READ)),
+                    s: Services = Depends(services)) -> dict[str, Any]:
+        """The owner's question about THEIR business, answered by a read-only agent over their own data and the
+        rules (ADR-0034). Every figure is checked against the tool results; actions are only proposed."""
+        from dataclasses import asdict
+
+        from nirantar.agents.copilot import ask as copilot
+        from nirantar.mcp.copilot_reads import CopilotReads
+
+        return asdict(copilot(CopilotReads(s.engine, p.tenant_id), body.question, s.llm))
+
+    @app.get("/v1/ai/usage")
+    def ai_usage(tx: ReadTransaction = Depends(read_transaction)) -> dict[str, Any]:
+        """This business's AI this month (ADR-0033): calls, tokens, estimated cost against its budget, by task and
+        model, failures and latency. Set the budget with PUT /v1/settings/ai."""
+        from nirantar.llm.usage import summary_in_transaction
+
+        with tx as (p, c):
+            return summary_in_transaction(c, p.tenant_id, datetime.now(UTC))
 
     # ------------------------------------------------------------- tenant configuration (ADR-0011)
     @app.get("/v1/settings")
@@ -1030,7 +1451,10 @@ def create_app(svc: Services | None = None) -> FastAPI:
             raise HTTPException(409, "connect your payment provider first")
         client = s.extra.get("temporal")
         if client is None:
-            client = s.extra["temporal"] = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
+            client = s.extra["temporal"] = await Client.connect(
+                os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"),
+                namespace=os.environ.get("TEMPORAL_NAMESPACE", "default"),
+            )
         handle = await client.start_workflow(
             OnboardingWorkflow.run, OnboardingInput(p.tenant_id), id=onboarding_workflow_id(p.tenant_id),
             task_queue=TASK_QUEUE, id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
@@ -1043,6 +1467,51 @@ def create_app(svc: Services | None = None) -> FastAPI:
         from nirantar.onboarding.service import team
 
         return team(s.engine, p.tenant_id)
+
+    @app.get("/v1/team/api-keys")
+    def team_api_keys(p: Principal = Depends(require(Permission.TENANT_ADMIN)),
+                      c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        rows = c.execute(text("SELECT key_id,principal_id,created_at,expires_at,revoked_at,last_used_at "
+                              "FROM core.api_keys WHERE tenant_id=:t ORDER BY created_at DESC"),
+                         {"t": p.tenant_id}).mappings()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post("/v1/team/api-keys/{key_id}/rotate")
+    def replace_api_key(key_id: str, p: Principal = Depends(require(Permission.TENANT_ADMIN)),
+                        c: Connection = Depends(tenant_conn)) -> Response:
+        from nirantar.security.keys import rotate_api_key
+
+        replacement = rotate_api_key(c, p.tenant_id, key_id, datetime.now(UTC))
+        if replacement is None:
+            raise HTTPException(404, "active API key not found")
+        AuditChain(SqlAuditStore(c)).append(p.tenant_id, _actor(p), "team.api_key_rotated",
+                                           {"previous_key_id": key_id, "key_id": replacement.key_id})
+        return JSONResponse({"key_id": replacement.key_id, "api_key": replacement.plaintext},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.delete("/v1/team/api-keys/{key_id}")
+    def remove_api_key(key_id: str, p: Principal = Depends(require(Permission.TENANT_ADMIN)),
+                       c: Connection = Depends(tenant_conn)) -> dict[str, Any]:
+        row = c.execute(text("UPDATE core.api_keys SET revoked_at=coalesce(revoked_at,now()) "
+                             "WHERE tenant_id=:t AND key_id=:k RETURNING key_id"),
+                        {"t": p.tenant_id, "k": key_id}).one_or_none()
+        if row is None:
+            raise HTTPException(404, "API key not found")
+        AuditChain(SqlAuditStore(c)).append(p.tenant_id, _actor(p), "team.api_key_revoked", {"key_id": key_id})
+        return {"key_id": key_id, "revoked": True}
+
+    @app.delete("/v1/team/members/{user_sub}")
+    def remove_team_member(user_sub: str, p: Principal = Depends(require(Permission.TENANT_ADMIN)),
+                           s: Services = Depends(services)) -> dict[str, Any]:
+        from nirantar.security.oidc import revoke_member
+
+        try:
+            removed = revoke_member(s.engine, p.tenant_id, user_sub, _actor(p))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not removed:
+            raise HTTPException(404, "active membership not found")
+        return {"user_sub": user_sub, "revoked": True}
 
     @app.post("/v1/team/invites")
     def team_invite(body: InviteIn, p: Principal = Depends(require(Permission.TENANT_ADMIN)),
@@ -1212,18 +1681,23 @@ def create_app(svc: Services | None = None) -> FastAPI:
         and the consumers handle it again (idempotently). Audited."""
         now = datetime.now(UTC)
         with tenant_tx(p.tenant_id, s.engine) as c:
-            dl = c.execute(text("SELECT consumer, event_type FROM events.consumer_dead_letters WHERE event_id=:e AND "
-                                "replayed_at IS NULL"), {"e": event_id}).one_or_none()
-            if dl is None:
+            pending = c.execute(text("SELECT consumer, event_type FROM events.consumer_dead_letters "
+                                     "WHERE tenant_id=:t AND event_id=:e AND replayed_at IS NULL "
+                                     "ORDER BY consumer FOR UPDATE"),
+                                {"t": p.tenant_id, "e": event_id}).all()
+            if not pending:
                 raise HTTPException(404, "no un-replayed dead letter with this event id")
             n = c.execute(text("UPDATE events.outbox SET published_at=NULL WHERE tenant_id=:t AND event_id=:e"),
                           {"t": p.tenant_id, "e": event_id}).rowcount
             if n != 1:
                 raise HTTPException(409, "the original event is no longer in the outbox")
-            c.execute(text("UPDATE events.consumer_dead_letters SET replayed_at=:n WHERE event_id=:e"),
-                      {"n": now, "e": event_id})
-            AuditChain(SqlAuditStore(c), FixedClock(now)).append(p.tenant_id, _actor(p), "event.replayed", {
-                "event_id": event_id, "event_type": dl.event_type, "consumer": dl.consumer, "reason": body.reason})
+            audit = AuditChain(SqlAuditStore(c), FixedClock(now))
+            for dl in pending:
+                c.execute(text("UPDATE events.consumer_dead_letters SET replayed_at=:n "
+                               "WHERE tenant_id=:t AND event_id=:e AND consumer=:consumer"),
+                          {"t": p.tenant_id, "n": now, "e": event_id, "consumer": dl.consumer})
+                audit.append(p.tenant_id, _actor(p), "event.replayed", {
+                    "event_id": event_id, "event_type": dl.event_type, "consumer": dl.consumer, "reason": body.reason})
         return {"event_id": event_id, "replayed_at": now}
 
     @app.get("/v1/learned")
@@ -1484,8 +1958,11 @@ def create_app(svc: Services | None = None) -> FastAPI:
                     "WHERE published_at IS NULL"),
                 "provider_events": dict(c.execute(text(
                     "SELECT status, count(*) FROM ingest.provider_events GROUP BY status")).all()),
+                "webhook_conflicts_24h": one("SELECT count(*) FROM ingest.webhook_conflicts "
+                                             "WHERE detected_at>=now()-interval '24 hours'"),
                 "dead_letter_events": one("SELECT count(*) FROM ingest.provider_events WHERE status='dead'"),
-                "pending_approvals": one("SELECT count(*) FROM ops.approvals WHERE status='pending'"),
+                "pending_approvals": one("SELECT count(*) FROM ops.approvals "
+                                         "WHERE status='pending' AND expires_at>now()"),
                 "failed_actions_24h": one("SELECT count(*) FROM ops.actions WHERE status='failed' "
                                           "AND created_at > now() - interval '24 hours'"),
                 "open_discrepancies": one("SELECT count(*) FROM billing.discrepancies WHERE resolved_at IS NULL"),

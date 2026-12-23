@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -47,7 +48,8 @@ class Predictor:
         registry.configure()
         client = mlflow.tracking.MlflowClient()
         mv = client.get_model_version_by_alias(model_name, "champion")
-        model = mlflow.sklearn.load_model(registry.champion_uri(model_name))
+        # The champion alias can change between lookup and download. Pin the audited version.
+        model = mlflow.sklearn.load_model(f"models:/{model_name}/{mv.version}")
         return cls(model, model_name, str(mv.version))
 
     def predict_and_log(self, conn: Connection, tenant_id: str, rows: pd.DataFrame, subject_col: str,
@@ -55,7 +57,12 @@ class Predictor:
         missing = set(NUMERIC + CATEGORICAL) - set(rows.columns)
         if missing:
             raise ValueError(f"serving contract violated: missing features {sorted(missing)}")
-        scores = self.model.predict_proba(rows)[:, 1]
+        probabilities = np.asarray(self.model.predict_proba(rows), dtype=float)
+        if (probabilities.shape != (len(rows), 2) or not np.isfinite(probabilities).all()
+                or (probabilities < 0).any() or (probabilities > 1).any()
+                or not np.allclose(probabilities.sum(axis=1), 1.0, rtol=1e-6)):
+            raise ValueError("serving contract violated: invalid binary probabilities")
+        scores = probabilities[:, 1]
         out = []
         for (_, row), score in zip(rows.iterrows(), scores, strict=True):
             feats = {k: (row[k].item() if hasattr(row[k], "item") else row[k]) for k in NUMERIC + CATEGORICAL}

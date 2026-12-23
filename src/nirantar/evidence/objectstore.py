@@ -37,6 +37,20 @@ def put(tenant_id: str, modality: str, data: bytes, content_type: str) -> tuple[
     return f"s3://{BUCKET}/{key}", sha
 
 
-def get(uri: str) -> bytes:
-    bucket, key = uri.removeprefix("s3://").split("/", 1)
-    return bytes(_client().get_object(Bucket=bucket, Key=key)["Body"].read())
+def get(uri: str, *, tenant_id: str | None = None, expected_sha256: str | None = None) -> bytes:
+    prefix = f"s3://{BUCKET}/"
+    if not uri.startswith(prefix):
+        raise ValueError("unexpected evidence bucket")
+    key = uri[len(prefix):]
+    tenant, modality, digest = key.split("/")
+    if (not tenant or not modality or len(digest) != 64 or (tenant_id is not None and tenant != tenant_id)
+            or (expected_sha256 is not None and digest != expected_sha256)):
+        raise ValueError("evidence identity mismatch")
+    body = _client().get_object(Bucket=BUCKET, Key=key)["Body"]
+    try:
+        data = bytes(body.read())
+    finally:
+        body.close()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("evidence content mismatch")
+    return data

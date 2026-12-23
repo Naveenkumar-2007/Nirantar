@@ -37,6 +37,50 @@ pytestmark = pytest.mark.integration
 NOW = datetime(2026, 10, 6, 10, 0, tzinfo=UTC)
 
 
+def test_live_transition_excludes_synthetic_before_rollout(app_engine: Engine) -> None:
+    from nirantar.billing.service import connect_provider
+    from nirantar.features.definitions import CATEGORICAL, FEATURE_SET_ID, NUMERIC
+    from nirantar.ml.models.m1_tenant import MODEL_NAME
+
+    t = new_id("ten")
+    with tenant_tx(t, app_engine) as c:
+        create_tenant(c, t, "Transition fixture", {})
+        connect_provider(c, t, "mock", "live", "env:unused", "env:unused")
+        c.execute(text(
+            "INSERT INTO ai.model_versions (tenant_id,model_name,version,registry_name,stage,feature_set,"
+            "algorithm,data_source,metrics,baseline,gates,training,trained_at,stage_changed_at) "
+            "VALUES (:t,:m,'1','fixture','champion',:fs,'gbm','synthetic','{}','{}','{}','{}',now(),now()),"
+            "(:t,:m,'2','fixture','canary','old','gbm','tenant','{}','{}','{}','{}',now(),now())"),
+            {"t": t, "m": MODEL_NAME, "fs": FEATURE_SET_ID})
+        c.execute(text("UPDATE ai.model_versions SET canary_share=1 WHERE tenant_id=:t"), {"t": t})
+        router = ModelRouter(loader=lambda *_: pytest.fail("ineligible model loaded"))
+        decision = router.score(c, t, subject_id="cycle", entity_id="sub", now=NOW,
+                                features=dict.fromkeys(NUMERIC + CATEGORICAL, 0), context={"role": "shadow"})
+        assert decision.version == PRIOR_VERSION
+        assert c.execute(text("SELECT output->>'role' FROM ai.predictions WHERE tenant_id=:t"),
+                         {"t": t}).scalar_one() == "decision"
+        c.execute(text("UPDATE ai.model_versions SET feature_set=:fs WHERE tenant_id=:t AND version='2'"),
+                  {"t": t, "fs": FEATURE_SET_ID})
+        values = dict.fromkeys(NUMERIC + CATEGORICAL, 0)
+        assert router.score(c, t, subject_id="other", entity_id="sub", now=NOW, features=values).version == PRIOR_VERSION
+        c.execute(text("UPDATE ai.model_versions SET registry_name=:rn WHERE tenant_id=:t AND version='2'"),
+                  {"t": t, "rn": f"{MODEL_NAME}.{t}"})
+
+        def unavailable(*args):
+            raise TimeoutError("private backend details")
+
+        result = ModelRouter(loader=unavailable).score(c, t, subject_id="outage", entity_id="sub",
+                                                       now=NOW, features=values)
+        assert result.served_by == "prior"
+        output = c.scalar(text("SELECT output FROM ai.predictions WHERE prediction_id=:id"),
+                          {"id": result.prediction_id})
+        assert output["unavailable_models"] == ["TimeoutError"]
+        assert "private backend" not in str(output)
+    moves = rollout.evaluate_rollout(app_engine, t, now=NOW)
+    assert [(m["version"], m["to"]) for m in moves] == [("1", "retired")]
+    assert rollout.evaluate_rollout(app_engine, t, now=NOW) == []
+
+
 def p_fail(base: float, price_up: bool, weekend: bool) -> float:
     # strong enough that the oracle AUC (~0.78) sits well above the 0.65 gate: the test must not be borderline
     return min(0.95, base + (0.45 if price_up else 0.0) + (0.25 if weekend else 0.0))
@@ -140,7 +184,7 @@ def test_learn_shadow_canary_champion_rollback_and_drift(app_engine: Engine, lak
     assert moves[0]["evidence"]["ci95"][1] <= 0.002
     # Canary routing hashes the (random) tenant id, so one batch yields ~208 ± 6 comparable pairs against a gate of
     # 200: sometimes the gate rightly waits for more evidence. Keep feeding live outcomes, as production would.
-    for k, seed in enumerate((2, 20, 21)):
+    for k, seed in enumerate((2, 20, 21, 22, 23, 24, 25, 26)):
         _live_batch(app_engine, router, tenant, 260, seed=seed, at=NOW + timedelta(hours=2, minutes=20 * k))
         moves = rollout.evaluate_rollout(app_engine, tenant, now=NOW + timedelta(hours=2, minutes=20 * k + 10))
         if moves:
@@ -156,6 +200,8 @@ def test_learn_shadow_canary_champion_rollback_and_drift(app_engine: Engine, lak
     # ---- 4. monitoring: served amounts shift 3× → drift detected → retrain trigger
     _live_batch(app_engine, router, tenant, 150, seed=3, at=NOW + timedelta(hours=4), amount_scale=3.0)
     rep = run_monitoring(app_engine, lake, tenant, now=NOW + timedelta(hours=5))
+    assert rep["label_growth"] == 0
+    assert should_train(app_engine, lake, tenant)[0]
     assert rep["drift"] is not None and rep["drift"]["columns"]["log_amount"]["drifted"]
     assert rep["performance"][version]["n"] > 500
 

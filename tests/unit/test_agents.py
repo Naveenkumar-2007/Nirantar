@@ -91,3 +91,22 @@ def test_live_telugu_draft_via_sarvam() -> None:
     out = conversation.draft(inp, llm)
     assert "₹999.00" in out.text_with_placeholder and out.text_with_placeholder.count("{link}") == 1
     print("source:", out.source, "| llm calls:", [(r.provider, r.model, r.ok, r.error) for r in llm.records])
+
+
+def test_a_draft_never_discloses_the_private_failure_reason() -> None:
+    """'Insufficient funds' on a lock screen tells anyone holding the phone: such drafts are rejected (the approved
+    template is used instead); a bank-side problem may be mentioned — it reassures the customer."""
+    from nirantar.agents.conversation import acceptable
+
+    amt = "₹499.00"
+    ok = "Hello Priya, your Chai Club payment of ₹499.00 is pending. You can complete it here: {link}"
+    assert acceptable(ok, amt, "en") == []
+    assert "discloses the private failure reason" in acceptable(
+        "Hi Priya, your ₹499.00 payment failed due to insufficient funds. Pay here: {link}", amt, "en")
+    assert "discloses the private failure reason" in acceptable(
+        "Hi Priya, please keep enough balance; ₹499.00 is pending: {link}", amt, "en")
+    assert acceptable("Hi Priya, the bank had a temporary problem with your ₹499.00 payment. Retry: {link}", amt,
+                      "en") == []
+    assert "amount changed or missing" in acceptable("Hi Priya, ₹450.00 is pending: {link}", amt, "en")
+    assert "wrong language" in acceptable("Hi Priya, ₹499.00 is pending: {link}", amt, "te")
+    assert "link placeholder missing or repeated" in acceptable("Hi Priya, ₹499.00 is pending.", amt, "en")

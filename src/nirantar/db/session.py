@@ -25,8 +25,11 @@ _engine: Engine | None = None
 def get_engine() -> Engine:
     global _engine
     if _engine is None:
+        # per PROCESS: with N API workers the database sees N × (size + overflow) connections (deploy/compose.prod.yml)
         _engine = create_engine(
-            os.environ.get("DATABASE_URL", DEFAULT_APP_URL), pool_pre_ping=True, pool_size=10
+            os.environ.get("DATABASE_URL", DEFAULT_APP_URL), pool_pre_ping=True,
+            pool_size=int(os.environ.get("NIRANTAR_DB_POOL_SIZE", "5")),
+            max_overflow=int(os.environ.get("NIRANTAR_DB_MAX_OVERFLOW", "5")),
         )
     return _engine
 

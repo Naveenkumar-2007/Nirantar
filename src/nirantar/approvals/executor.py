@@ -27,17 +27,19 @@ def default_comms(engine: Engine) -> Any:
     if is_demo() or (local and os.environ.get("NIRANTAR_COMMS") == "mock"):
         return MockCommsSink()
     from nirantar.channels.sink import ChannelSink
+    from nirantar.channels.sms import ExotelSms
     from nirantar.channels.whatsapp import WhatsAppCloud
 
-    wa = WhatsAppCloud.from_env()
-    if wa is None:
+    wa, sms = WhatsAppCloud.from_env(), ExotelSms.from_env()
+    if wa is None and sms is None:
         return UnconnectedSink()
     speech = None
     if os.environ.get("SARVAM_API_KEY"):
         from nirantar.voice.providers import SarvamSpeech
 
         speech = SarvamSpeech()
-    return ChannelSink(engine, wa, speech)
+    public = os.environ.get("NIRANTAR_PUBLIC_API_URL", "").rstrip("/")
+    return ChannelSink(engine, wa, speech, sms=sms, sms_status_url=f"{public}/webhooks/exotel-sms" if public else None)
 
 
 @dataclass

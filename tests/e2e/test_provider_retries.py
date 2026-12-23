@@ -73,6 +73,27 @@ def _gw(engine: Engine, w: dict[str, Any], at: datetime) -> ToolGateway:
                        clock=FixedClock(at))
 
 
+def test_payment_evidence_blocks_direct_agent_link_after_retry_window(app_engine: Engine,
+                                                                    world: dict[str, Any]) -> None:
+    w, t = world, world["tenant"]
+    failed = w["mock"].charge(w["psub"], succeed=False, error_reason="insufficient_funds", at=w["now"])
+    _deliver(app_engine, w["mock"], t, "payment.failed", "payment", MockProvider.payment_entity(failed))
+    with tenant_tx(t, app_engine) as c:
+        assert c.execute(text("UPDATE billing.payments SET status='authorized' WHERE debit_id=:d"),
+                         {"d": w["debit"]}).rowcount == 1
+    gateway = _gw(app_engine, w, w["now"] + timedelta(days=7))
+    check = gateway.call(tenant_id=t, agent_id="conductor", tool_name="policy.check_action",
+                         args={"customer_id": w["customer"], "action_kind": "send_whatsapp",
+                               "purpose": "recovery", "debit_id": w["debit"]})
+    assert check.output["outcome"] == "DENY"
+    assert "NIR-GOV-PAYMENT-EVIDENCE-001" in check.output["policy_ids"]
+    assert check.output["retry_after"] is None
+    link = gateway.call(tenant_id=t, agent_id="conversation_agent", tool_name="gateway.create_payment_link",
+                        args={"debit_id": w["debit"], "attempt": 1})
+    assert link.status == "failed" and "payment evidence" in (link.error or "")
+    assert not w["mock"].links and not w["sink"].messages
+
+
 def test_no_link_while_the_provider_retries_then_halted_unlocks_recovery(app_engine: Engine,
                                                                         world: dict[str, Any]) -> None:
     w, t = world, world["tenant"]
@@ -90,6 +111,12 @@ def test_no_link_while_the_provider_retries_then_halted_unlocks_recovery(app_eng
               "debit_id": w["debit"]})
     assert check.output["outcome"] == "DENY" and "NIR-GOV-PROVIDER-RETRY-001" in check.output["policy_ids"]
     assert check.output["retry_after"] is not None                                # the agent learns when to come back
+    denied = _gw(app_engine, w, w["now"] + timedelta(hours=2)).call(
+        tenant_id=t, agent_id="conductor", tool_name="policy.check_action",
+        args={"customer_id": w["customer"], "action_kind": "voice_call", "purpose": "recovery",
+              "debit_id": w["debit"]})
+    assert {"NIR-GOV-CONSENT-001", "NIR-GOV-PROVIDER-RETRY-001"} <= set(denied.output["policy_ids"])
+    assert denied.output["outcome"] == "DENY" and denied.output["retry_after"] is None
 
     out = _deliver(app_engine, w["mock"], t, "subscription.halted", "subscription",
                    {"id": w["psub"], "entity": "subscription", "status": "halted"})
@@ -106,7 +133,11 @@ def test_no_link_while_the_provider_retries_then_halted_unlocks_recovery(app_eng
     assert after.status == "executed"                                             # the provider gave up: we may act
 
 
-def test_a_double_payment_is_booked_as_owed_and_refunded_once(app_engine: Engine, world: dict[str, Any]) -> None:
+@pytest.mark.parametrize("initial", ["processed", "pending", "failed"])
+def test_a_double_payment_is_booked_as_owed_and_refunded_once(app_engine: Engine, world: dict[str, Any],
+                                                           initial, monkeypatch) -> None:
+    from dataclasses import replace
+
     w, t, api = world, world["tenant"], world["api"]
     # the customer pays a recovery link…
     link = w["mock"].create_payment_link(LinkRequest(Money.of("799"), f"{w['debit']}.1", "Milk", None, None, None))
@@ -133,7 +164,27 @@ def test_a_double_payment_is_booked_as_owed_and_refunded_once(app_engine: Engine
     assert api.post(f"/v1/overpayments/{case_id}/refund", json={"reason": "duplicate"},
                     headers={"Authorization": f"Bearer {w['keys']['viewer']}"}).status_code == 403
     fin = {"Authorization": f"Bearer {w['keys']['finance_approver']}"}
+    create = w["mock"].create_refund
+
+    def respond(pid, amount, key):
+        refund = replace(create(pid, amount, key), status=initial)
+        w["mock"].refunds[key] = refund
+        return refund
+
+    monkeypatch.setattr(w["mock"], "create_refund", respond)
     r = api.post(f"/v1/overpayments/{case_id}/refund", json={"reason": "paid twice"}, headers=fin)
+    if initial != "processed":
+        assert r.json()["status"] == ("pending" if initial == "pending" else "needs_review")
+        with tenant_tx(t, app_engine) as c:
+            assert c.scalar(text("SELECT status FROM ops.cases WHERE case_id=:id"), {"id": case_id}) == "escalated"
+            assert not c.scalar(text("SELECT 1 FROM ledger.lines WHERE account_code=:a AND side='D'"),
+                                {"a": OVERPAYMENTS})
+        monkeypatch.setattr(w["mock"], "create_refund", lambda *_: pytest.fail("duplicate refund"))
+        if initial == "failed":
+            return
+        key, refund = next(iter(w["mock"].refunds.items()))
+        w["mock"].refunds[key] = replace(refund, status="processed")
+        r = api.post(f"/v1/overpayments/{case_id}/refund", json={"reason": "recheck"}, headers=fin)
     assert r.status_code == 200 and r.json()["status"] == "refunded" and r.json()["amount_minor"] == 79_900
     again = api.post(f"/v1/overpayments/{case_id}/refund", json={"reason": "paid twice"}, headers=fin)
     assert again.json()["status"] == "already_refunded"
@@ -143,3 +194,25 @@ def test_a_double_payment_is_booked_as_owed_and_refunded_once(app_engine: Engine
             "SELECT coalesce(sum(CASE WHEN l.side='C' THEN l.amount_minor ELSE -l.amount_minor END), 0) FROM "
             "ledger.lines l WHERE l.account_code=:a"), {"a": OVERPAYMENTS}).scalar_one()
     assert balance == 0                                                           # nothing owed any more
+
+
+def test_concurrent_captures_clear_the_debit_once(app_engine: Engine, world: dict[str, Any]) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    tenant, mock = world["tenant"], world["mock"]
+    links = [mock.create_payment_link(LinkRequest(Money.of("799"), f"{world['debit']}.{i}", "Milk", None, None, None))
+             for i in (1, 2)]
+    captures = [mock.pay_link(link.link_id) for link in links]
+    ready = Barrier(2)
+
+    def deliver(payment: Any) -> str | None:
+        ready.wait(timeout=10)
+        return _deliver(app_engine, mock, tenant, "payment.captured", "payment",
+                        MockProvider.payment_entity(payment)).event_type
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert sorted(workers.map(deliver, captures)) == ["payment.captured", "payment.overpaid"]
+    with tenant_tx(tenant, app_engine) as conn:
+        cases = conn.execute(text("SELECT count(*) FROM ops.cases WHERE kind='overpayment'")).scalar_one()
+        assert cases == 1

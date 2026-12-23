@@ -48,6 +48,7 @@ from a2a.types.a2a_pb2 import (
     Task,
     TaskState,
 )
+from a2a.utils.errors import TaskNotCancelableError
 from google.protobuf.json_format import MessageToDict, ParseDict
 from sqlalchemy import Engine, text
 from starlette.requests import Request
@@ -85,6 +86,10 @@ def _principal(ctx: ServerCallContext) -> Principal:
 
 def _agent_id(p: Principal) -> str:
     return f"a2a_partner:{p.principal_id}"
+
+
+def _task_key(p: Principal, task_id: str) -> str:
+    return f"a2a:{p.principal_id}:{task_id}"
 
 
 # ---------------------------------------------------------------- authentication
@@ -136,34 +141,61 @@ class PostgresTaskStore(TaskStore):
         first = get_data_parts(task.history[0].parts) if task.history else []
         skill = str(first[0].get("skill", "")) if first and isinstance(first[0], dict) else ""
         with tenant_tx(p.tenant_id, self.engine) as c:
-            c.execute(text(
+            saved = c.scalar(text(
                 "INSERT INTO ops.a2a_tasks (tenant_id, task_id, skill, counterparty, direction, state, request, "
                 "context_id, task_proto, updated_at) VALUES (:t, :id, :sk, :cp, 'inbound', :s, CAST(:r AS jsonb), :cx, "
                 "CAST(:b AS jsonb), now()) ON CONFLICT (tenant_id, task_id) DO UPDATE SET state=EXCLUDED.state, "
-                "task_proto=EXCLUDED.task_proto, skill=CASE WHEN EXCLUDED.skill='' THEN ops.a2a_tasks.skill ELSE "
-                "EXCLUDED.skill END, updated_at=now() WHERE ops.a2a_tasks.counterparty=EXCLUDED.counterparty"),
+                "task_proto=EXCLUDED.task_proto, context_id=coalesce(ops.a2a_tasks.context_id, EXCLUDED.context_id), "
+                "request=CASE WHEN ops.a2a_tasks.task_proto IS NULL THEN EXCLUDED.request "
+                "ELSE ops.a2a_tasks.request END, "
+                "skill=CASE WHEN ops.a2a_tasks.skill='unknown' THEN EXCLUDED.skill ELSE ops.a2a_tasks.skill END, "
+                "updated_at=now() WHERE ops.a2a_tasks.counterparty=EXCLUDED.counterparty "
+                "AND ops.a2a_tasks.direction='inbound' "
+                "AND (ops.a2a_tasks.context_id IS NULL OR ops.a2a_tasks.context_id=EXCLUDED.context_id) "
+                "AND ops.a2a_tasks.state NOT IN ('completed','failed','canceled','rejected') "
+                "AND (ops.a2a_tasks.action_id IS NULL OR EXCLUDED.state NOT IN ('submitted','canceled')) "
+                "RETURNING task_id"),
                 {"t": p.tenant_id, "id": task.id, "sk": skill or "unknown", "cp": _agent_id(p),
                  "s": STATE_NAME.get(task.status.state, "submitted"),
                  "r": json.dumps(MessageToDict(task.history[0]) if task.history else {}), "cx": task.context_id,
                  "b": json.dumps(body)})
+            if saved is None and task.status.state == TaskState.TASK_STATE_CANCELED:
+                # A task cancellation cannot withdraw an approval held by the merchant.
+                raise TaskNotCancelableError
 
     def _get(self, task_id: str, p: Principal) -> Task | None:
         with tenant_tx(p.tenant_id, self.engine) as c:
-            row = c.execute(text("SELECT task_proto, state, action_id FROM ops.a2a_tasks WHERE task_id=:id AND "
-                                 "counterparty=:cp"), {"id": task_id, "cp": _agent_id(p)}).one_or_none()
+            row = c.execute(text("SELECT task_proto, state, action_id, skill FROM ops.a2a_tasks WHERE task_id=:id AND "
+                                 "direction='inbound' AND counterparty=:cp FOR UPDATE"),
+                            {"id": task_id, "cp": _agent_id(p)}).one_or_none()
             if row is None or row.task_proto is None:
                 return None
             task = ParseDict(row.task_proto if isinstance(row.task_proto, dict) else json.loads(row.task_proto),
                              Task())
             if row.state == "working" and row.action_id:
-                action = c.execute(text("SELECT status, result FROM ops.actions WHERE action_id=:a"),
-                                   {"a": row.action_id}).one_or_none()
-                if action is not None and action.status in ("executed", "denied", "failed", "expired"):
+                if row.skill not in SKILLS:
+                    return None
+                action = c.execute(text("""
+                    SELECT CASE
+                      WHEN x.status='pending_approval' AND a.status='denied' THEN 'denied'
+                      WHEN x.status='pending_approval' AND (a.status='expired' OR
+                           (a.status='pending' AND a.expires_at<=now())) THEN 'expired'
+                      ELSE x.status END AS status, x.result
+                    FROM ops.actions x LEFT JOIN ops.approvals a ON a.tenant_id=x.tenant_id
+                      AND a.action_id=x.action_id AND a.approval_id=x.approval_id
+                    WHERE x.action_id=:a AND x.tenant_id=:t AND x.agent_id=:cp
+                      AND x.tool_name=:tool AND x.idempotency_key=:key
+                """),
+                                   {"a": row.action_id, "t": p.tenant_id, "cp": _agent_id(p),
+                                    "tool": SKILLS[row.skill][0], "key": _task_key(p, task_id)}).one_or_none()
+                if action is None:
+                    return None
+                if action.status in ("executed", "denied", "failed", "expired"):
                     result = action.result if isinstance(action.result, dict) else json.loads(action.result or "{}")
                     done = action.status == "executed"
                     task.status.state = TaskState.TASK_STATE_COMPLETED if done else TaskState.TASK_STATE_FAILED
                     note = ("Approved by the merchant and done." if done
-                            else f"The merchant did not approve ({action.status}).")
+                            else f"The requested action did not complete ({action.status}).")
                     task.status.message.CopyFrom(new_text_message(note, role=Role.ROLE_AGENT))
                     if done:
                         task.artifacts.append(new_data_artifact("result", result))
@@ -205,10 +237,20 @@ class NirantarExecutor(AgentExecutor):
         """Remember which gateway action the task waits on. The SDK may persist the task AFTER this runs, so this
         is an upsert; the task store's later save keeps action_id (it never overwrites it)."""
         with tenant_tx(p.tenant_id, self.engine) as c:
-            c.execute(text("INSERT INTO ops.a2a_tasks (tenant_id, task_id, skill, counterparty, direction, state, "
-                           "request, action_id) VALUES (:t, :id, :sk, :cp, 'inbound', 'working', '{}'::jsonb, :a) "
-                           "ON CONFLICT (tenant_id, task_id) DO UPDATE SET action_id=EXCLUDED.action_id"),
-                      {"t": p.tenant_id, "id": task_id, "sk": skill, "cp": _agent_id(p), "a": action_id})
+            linked = c.scalar(text("""
+                INSERT INTO ops.a2a_tasks AS task
+                    (tenant_id,task_id,skill,counterparty,direction,state,request,action_id)
+                SELECT :t,:id,:sk,:cp,'inbound','working','{}'::jsonb,action_id FROM ops.actions
+                WHERE tenant_id=:t AND action_id=:a AND agent_id=:cp AND tool_name=:tool AND idempotency_key=:key
+                ON CONFLICT (tenant_id,task_id) DO UPDATE SET action_id=EXCLUDED.action_id
+                WHERE task.counterparty=EXCLUDED.counterparty AND task.direction='inbound'
+                  AND task.skill=EXCLUDED.skill AND task.state IN ('submitted','input-required','working')
+                  AND (task.action_id IS NULL OR task.action_id=EXCLUDED.action_id)
+                RETURNING action_id
+            """), {"t": p.tenant_id, "id": task_id, "sk": skill, "cp": _agent_id(p), "a": action_id,
+                   "tool": SKILLS[skill][0], "key": _task_key(p, task_id)})
+            if linked is None:
+                raise PermissionError("task action binding refused")
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         p = _principal(context.call_context)
@@ -220,8 +262,8 @@ class NirantarExecutor(AgentExecutor):
         updater = TaskUpdater(event_queue, task.id, task.context_id)
         data = next((d for d in get_data_parts(context.message.parts) if isinstance(d, dict)), {})
         skill = data.get("skill")
-        if skill not in SKILLS:
-            await updater.reject(new_text_message(f"Unknown skill {skill!r}. Supported: {sorted(SKILLS)}.",
+        if not isinstance(skill, str) or skill not in SKILLS:
+            await updater.reject(new_text_message(f"Unknown skill. Supported: {sorted(SKILLS)}.",
                                                   role=Role.ROLE_AGENT))
             return
         tool, required = SKILLS[skill]
@@ -231,10 +273,10 @@ class NirantarExecutor(AgentExecutor):
                 f"Please send a data part with: {', '.join(missing)}.", role=Role.ROLE_AGENT))
             return
         args = {f: data[f] for f in required}
-        gw = ToolGateway(self.engine, A2A_TOOLS, {_agent_id(p): frozenset(A2A_TOOLS)}, self.services(p.tenant_id),
+        gw = ToolGateway(self.engine, A2A_TOOLS, {_agent_id(p): frozenset({tool})}, self.services(p.tenant_id),
                          environment=self.environment)
         r = await asyncio.to_thread(gw.call, tenant_id=p.tenant_id, agent_id=_agent_id(p), tool_name=tool,
-                                    args=args, idempotency_key=f"a2a:{p.principal_id}:{task.id}")
+                                    args=args, idempotency_key=_task_key(p, task.id))
         if r.status == "executed":
             await updater.add_artifact([*new_data_artifact("result", r.output).parts], name="result")
             await updater.complete()

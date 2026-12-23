@@ -96,7 +96,7 @@ def default_client() -> ExotelClient | None:
     """The deployment's Exotel account (env), built once; None when voice is not configured."""
     from nirantar.core.demo import is_demo
 
-    if is_demo():                                   # the demo never places a call
+    if is_demo() or os.environ.get("NIRANTAR_VOICE_RELEASE") != "independently-reviewed":
         return None
     if not _DEFAULT:
         _DEFAULT.append(ExotelClient.from_env())

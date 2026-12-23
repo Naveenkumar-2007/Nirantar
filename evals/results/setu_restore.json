@@ -1,0 +1,33 @@
+{
+  "source_sha256": "0ae334f36bf853a6e0309ce8997d0234372b33f79c86a6de465437c9de491599",
+  "databases": {
+    "nirantar_test": {
+      "ok": true,
+      "tables": 85,
+      "rows": 632402,
+      "tables_differing": {},
+      "restored_checks": {
+        "migration": "0041",
+        "unbalanced_ledger_entries": 0,
+        "tenant_tables_without_rls": [],
+        "rows_visible_without_tenant": 0
+      },
+      "dump_seconds": 8.8,
+      "restore_seconds": 19.3
+    },
+    "nirantar_acceptance": {
+      "ok": true,
+      "tables": 83,
+      "rows": 20,
+      "tables_differing": {},
+      "restored_checks": {
+        "migration": "0041",
+        "unbalanced_ledger_entries": 0,
+        "tenant_tables_without_rls": [],
+        "rows_visible_without_tenant": 0
+      },
+      "dump_seconds": 2.8,
+      "restore_seconds": 3.9
+    }
+  }
+}

@@ -14,21 +14,31 @@ from sqlalchemy import Engine, create_engine
 
 from nirantar.db.session import tenant_tx
 from nirantar.rag.corpus import REPO, global_corpus
-from nirantar.rag.store import ingest_global, retrieve
+from nirantar.rag.store import ingest_global, retrieve, retrieve_compliance
 
 QUESTIONS = REPO / "evals" / "rag" / "questions.yaml"
 
 
-def run(app_engine: Engine, owner_engine: Engine, tenant_id: str, k: int = 5) -> dict[str, Any]:
+def run(app_engine: Engine, owner_engine: Engine, tenant_id: str, k: int = 5, *,
+        variant: str | None = None) -> dict[str, Any]:
+    """Run one named retrieval gate or the complete comparison when no variant is supplied."""
+    variants: dict[str, bool | str] = {"hybrid_rrf": False, "hybrid_rrf_rerank": True, "rules_first": "rules",
+                                       "rules_first_rerank": "rules+"}
+    if variant is not None:
+        if variant not in variants:
+            raise ValueError("unknown retrieval variant")
+        variants = {variant: variants[variant]}
     ingest_report = ingest_global(owner_engine, global_corpus())
     qs = yaml.safe_load(QUESTIONS.read_text(encoding="utf-8"))
-    variants = {"hybrid_rrf": False, "hybrid_rrf_rerank": True}
     report: dict[str, Any] = {"ingest": ingest_report, "k": k, "n_questions": len(qs), "variants": {}}
     with tenant_tx(tenant_id, app_engine) as c:
         for name, use_rerank in variants.items():
             hits_at_k, rr, misses = 0, 0.0, []
             for item in qs:
-                hits = retrieve(c, item["q"], k=k, rerank=use_rerank)
+                if isinstance(use_rerank, str):
+                    hits = retrieve_compliance(c, item["q"], k=k, rerank=use_rerank.endswith("+"))
+                else:
+                    hits = retrieve(c, item["q"], k=k, rerank=use_rerank)
                 ranks = [i for i, h in enumerate(hits, start=1) if h.doc_id in item["expect"]]
                 if ranks:
                     hits_at_k += 1

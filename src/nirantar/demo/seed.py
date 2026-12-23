@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import Engine, text
 
 from nirantar.agents.conductor import ConductorDeps, FailedDebit, handle_failure
+from nirantar.audit.chain import AuditChain
 from nirantar.billing.service import (
     NewCustomer,
     connect_provider,
@@ -28,9 +29,11 @@ from nirantar.billing.service import (
 )
 from nirantar.comms.sink import MockCommsSink
 from nirantar.core.clock import FixedClock
+from nirantar.core.demo import DemoModeViolation, assert_safe, is_demo
 from nirantar.core.ids import new_id
 from nirantar.core.money import Money
 from nirantar.db.session import get_engine, tenant_tx
+from nirantar.db.stores import SqlAuditStore
 from nirantar.experiments import service as experiments
 from nirantar.features.online import OnlineStore
 from nirantar.llm.gateway import LLMGateway
@@ -42,7 +45,7 @@ from nirantar.payments.domain import LinkRequest
 from nirantar.payments.ingress import ingest_webhook
 from nirantar.payments.processing import process_raw_event
 from nirantar.payments.providers.mock import MockProvider
-from nirantar.security.keys import create_principal, issue_api_key
+from nirantar.security.keys import authenticate_api_key, create_principal, issue_api_key
 from nirantar.settings import learning
 from nirantar.settings import runtime as tenant_runtime
 
@@ -57,23 +60,58 @@ def _ist(d: date, hour: int, minute: int = 0) -> datetime:
     return datetime(d.year, d.month, d.day, hour, minute, tzinfo=UTC) - timedelta(hours=5, minutes=30)
 
 
+SCENARIOS = ("mixed", "recovery", "unrecovered", "on_time")
+
+
+def reset_session(engine: Engine, owner_key: str, customers: int, scenario: str, hours: int) -> dict[str, Any]:
+    """Replace a presenter workspace and revoke its API keys. Preserve the original ledger and audit."""
+    assert_safe()
+    if not is_demo():
+        raise DemoModeViolation("reset requires a demo process")
+    actor = authenticate_api_key(engine, owner_key)
+    if "owner" not in actor.roles:
+        raise DemoModeViolation("reset requires a presenter owner")
+    tenant = actor.tenant_id
+    with tenant_tx(tenant, engine) as c:
+        settings: dict[str, Any] = c.execute(text("SELECT settings FROM core.tenants WHERE tenant_id=:t"),
+                             {"t": tenant}).scalar_one()
+        if settings.get("demo") is not True or settings.get("presenter") is not True:
+            raise DemoModeViolation("only presenter sessions can be reset")
+    replacement = seed(engine, customers, scenario=scenario, session_hours=hours)
+    revoke = text("UPDATE core.api_keys SET revoked_at=now() WHERE tenant_id=:t AND revoked_at IS NULL")
+    try:
+        with tenant_tx(tenant, engine) as c:
+            c.execute(text("SELECT tenant_id FROM core.tenants WHERE tenant_id=:t FOR UPDATE"), {"t": tenant})
+            authenticate_api_key(engine, owner_key)
+            c.execute(revoke, {"t": tenant})
+            AuditChain(SqlAuditStore(c)).append(tenant, f"{actor.kind}:{actor.principal_id}", "demo.reset",
+                                               {"replacement": replacement["tenant_id"], "scenario": scenario})
+    except Exception:
+        with tenant_tx(replacement["tenant_id"], engine) as c:
+            c.execute(revoke, {"t": replacement["tenant_id"]})
+        raise
+    return replacement
+
+
 def seed(engine: Engine, n_customers: int = 120, seed_value: int = 11, llm: LLMGateway | None = None,
-         today: date | None = None) -> dict[str, Any]:
+         today: date | None = None, *, scenario: str = "mixed", session_hours: int | None = None) -> dict[str, Any]:
+    assert_safe()
+    if scenario not in SCENARIOS or n_customers < 1:
+        raise ValueError("invalid demo scenario or customer count")
+    if session_hours is not None and (not is_demo() or llm is not None or not 1 <= session_hours <= 24):
+        raise DemoModeViolation("presenter sessions require demo mode, no external LLM and a 1-24 hour lifetime")
     rng = random.Random(seed_value)
     today = today or datetime.now(UTC).date()
     tenant = new_id("ten")
     mock, sink = MockProvider(webhook_secret="whsec_demo"), MockCommsSink()
     with tenant_tx(tenant, engine) as c:
-        create_tenant(c, tenant, "Chai Club (demo)", {"segments": ["subscription", "ecommerce"], "demo": True})
+        create_tenant(c, tenant, "Chai Club (demo)", {"segments": ["subscription", "ecommerce"], "demo": True,
+                                                     "scenario": scenario, "presenter": session_hours is not None})
         connect_provider(c, tenant, "mock", "test", "literal:unused", "literal:whsec_demo")
         # holdout size comes from the tenant's experiments settings (platform default 8%)
         holdout = experiments.default_holdout_bp(c, tenant)
         exp = experiments.create_experiment(c, tenant, "recovery-holdout-v1", {"treatment": 10_000 - holdout},
                                             holdout_bp=holdout)
-    keys = {}
-    for role in ("owner", "finance_approver", "viewer"):
-        pid = create_principal(engine, tenant, f"demo-{role}", "user", [role])
-        keys[role] = issue_api_key(engine, tenant, pid).plaintext
     store: OnlineStore | None = OnlineStore()
     try:
         store.r.ping()  # type: ignore[union-attr]
@@ -104,6 +142,10 @@ def seed(engine: Engine, n_customers: int = 120, seed_value: int = 11, llm: LLMG
                 consents={"whatsapp": rng.random() > 0.08, "sms": True}))
             psub = mock.add_subscription(cust, Money.of(price))
             sub = create_subscription(c, tenant, cust, "mock", psub, Money.of(price))
+            # Nirantar collects these (UPI AutoPay mandates it charges itself): after a failure it is Nirantar that
+            # recovers — a provider-run subscription would retry on its own and must not be raced (ADR-0031)
+            c.execute(text("UPDATE billing.subscriptions SET collection_method='mandate' WHERE subscription_id=:s"),
+                      {"s": sub})
             debit = schedule_debit(c, tenant, sub, debit_day, created)
             case_id = f"cas_{debit.split('_', 1)[1]}"
             c.execute(text("INSERT INTO ops.cases (tenant_id, case_id, kind, subject_id, customer_id, status, "
@@ -122,6 +164,8 @@ def seed(engine: Engine, n_customers: int = 120, seed_value: int = 11, llm: LLMG
         stats["debits"] += 1
         # ---- provider executes the debit (simulated customer balance)
         fails = rng.random() < (0.10 + 0.25 * stress)
+        if scenario != "mixed":
+            fails = scenario != "on_time"
         at = _ist(debit_day, 2, 15)
         pay = mock.charge(psub, succeed=not fails, error_code=None if not fails else "BAD_REQUEST_ERROR", at=at)
         headers, body = mock.webhook_for("payment.captured" if not fails else "payment.failed", "payment",
@@ -148,7 +192,9 @@ def seed(engine: Engine, n_customers: int = 120, seed_value: int = 11, llm: LLMG
                                            "insufficient_funds", attempt=1, plan_name=plan_name))
         contacted = state.get("chosen_arm") == "whatsapp"
         pays = rng.random() < ((0.55 if contacted else 0.38) - 0.2 * stress)
-        close_at = _ist(debit_day + timedelta(days=rng.randint(1, 5)), 19)
+        if scenario != "mixed":
+            pays = scenario == "recovery"
+        close_at = _ist(min(today - timedelta(days=1), debit_day + timedelta(days=rng.randint(1, 5))), 19)
         if pays:
             link = next((lk for lk in mock.links.values() if lk.reference_id == f"{debit}.1"), None)
             if link is None:
@@ -176,7 +222,13 @@ def seed(engine: Engine, n_customers: int = 120, seed_value: int = 11, llm: LLMG
     # learn this tenant's contact effects + risk threshold from the outcomes just verified (stored with evidence)
     with tenant_tx(tenant, engine) as c:
         learned = learning.refresh(c, tenant, datetime.now(UTC))
-    return {"tenant_id": tenant, "experiment_id": exp, "api_keys": keys, "stats": stats, "checkouts": checkout_stats,
+    expires = datetime.now(UTC) + timedelta(hours=session_hours) if session_hours else None
+    keys = {}
+    for role in ("owner", "finance_approver", "viewer"):
+        pid = create_principal(engine, tenant, f"demo-{role}", "user", [role])
+        keys[role] = issue_api_key(engine, tenant, pid, expires).plaintext
+    return {"demo": True, "scenario": scenario, "expires_at": expires.isoformat() if expires else None,
+            "tenant_id": tenant, "experiment_id": exp, "api_keys": keys, "stats": stats, "checkouts": checkout_stats,
             "learned": {k: {"version": v["version"], "value": v["value"]} for k, v in learned.items()},
             "messages_sent": len(sink.messages)}
 
@@ -277,9 +329,21 @@ def seed_checkouts(engine: Engine, tenant: str, mock: MockProvider, sink: MockCo
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--customers", type=int, default=120)
+    ap.add_argument("--scenario", choices=SCENARIOS, default="mixed")
+    ap.add_argument("--session-hours", type=int, choices=range(1, 25))
+    ap.add_argument("--reset", action="store_true", help="prompt for the current presenter owner key")
     ap.add_argument("--live-llm", action="store_true", help="draft messages with Groq/Sarvam (costs credits)")
     args = ap.parse_args()
-    out = seed(get_engine(), args.customers, llm=LLMGateway.from_env() if args.live_llm else None)
+    if args.reset:
+        from getpass import getpass
+
+        if args.live_llm or not args.session_hours:
+            ap.error("reset requires --session-hours and excludes --live-llm")
+        out = reset_session(get_engine(), getpass("Presenter owner key: "), args.customers, args.scenario,
+                            args.session_hours)
+    else:
+        out = seed(get_engine(), args.customers, llm=LLMGateway.from_env() if args.live_llm else None,
+                   scenario=args.scenario, session_hours=args.session_hours)
     print(json.dumps(out, indent=2))
 
 

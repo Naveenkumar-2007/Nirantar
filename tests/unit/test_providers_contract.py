@@ -182,3 +182,36 @@ def test_mock_provider_is_idempotent_and_emits_verifiable_webhooks() -> None:
     mock.outage = True
     with pytest.raises(ProviderUnavailable):
         mock.fetch_payment(paid.provider_payment_id)
+
+
+def test_duplicate_link_lookup_waits_for_visibility() -> None:
+    calls = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        calls.append(r.method)
+        if r.method == "POST":
+            return httpx.Response(400, json={"error": {"description": "reference_id already exists"}})
+        links = [] if len(calls) == 2 else [{"id": "plink_existing", "short_url": "https://example.test/link",
+                                             "reference_id": "retry", "amount": 49900, "currency": "INR"}]
+        return httpx.Response(200, json={"payment_links": links})
+
+    provider, _ = razorpay_with(handler)
+    link = provider.create_payment_link(LinkRequest(Money.of("499"), "retry", "Renewal", None, None, None))
+    assert calls == ["POST", "GET", "GET"]
+    assert link.link_id == "plink_existing"
+    with pytest.raises(ProviderRejected, match="amount or currency"):
+        provider.create_payment_link(LinkRequest(Money.of("999"), "retry", "Renewal", None, None, None))
+
+
+def test_settlement_adapter_uses_report_endpoint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/settlements/recon/combined"
+        assert request.url.params["year"] == "2026"
+        assert request.url.params["month"] == "12"
+        return httpx.Response(200, json={"items": [{"entity_id": "pay_1"}]})
+
+    provider, seen = razorpay_with(handler)
+    assert list(provider.settlement_report(2026, 12)) == [{"entity_id": "pay_1"}]
+    assert len(seen) == 1
+    with pytest.raises(ValueError):
+        list(provider.settlement_report(2026, 13))

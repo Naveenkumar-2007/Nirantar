@@ -26,7 +26,8 @@ from nirantar.core.money import Money
 from nirantar.db.stores import SqlLedgerStore
 from nirantar.ledger import Account, AccountType, Ledger
 from nirantar.ledger.ledger import Line
-from nirantar.payments.domain import ProviderPayment
+from nirantar.payments.domain import ProviderPayment, ProviderRejected
+from nirantar.payments.eligibility import payment_clear
 from nirantar.verifier.payments import clearing_account, ensure_accounts
 
 PROVIDER_RETRY_DAYS = 3                       # Razorpay: the charge day + the next three days
@@ -56,6 +57,8 @@ def retry_window_end(conn: Connection, tenant_id: str, debit_id: str) -> datetim
 
 
 def assert_not_racing_provider(conn: Connection, tenant_id: str, debit_id: str, now: datetime) -> None:
+    if not payment_clear(conn, tenant_id, debit_id):
+        raise ValueError("payment evidence or debit status requires review before collection")
     end = retry_window_end(conn, tenant_id, debit_id)
     if end is not None and now < end:
         raise ProviderStillRetrying(
@@ -117,7 +120,25 @@ def refund_overpayment(conn: Connection, tenant_id: str, case_id: str, provider:
     if case.status == "closed":
         return {"status": "already_refunded", "refund_id": s.get("refund_id")}
     amount = Money(int(s["amount_minor"]), s.get("currency", "INR"))
-    refund = provider.create_refund(s["duplicate_payment_id"], amount, f"refund-overpaid-{s['duplicate_payment_id']}")
+    if provider.name != s["provider"]:
+        raise ProviderRejected("overpayment account mismatch")
+    previous = s.get("refund_id")
+    if previous:
+        refund = provider.fetch_refund(previous)
+    else:
+        refund = provider.create_refund(s["duplicate_payment_id"], amount,
+                                        f"refund-overpaid-{s['duplicate_payment_id']}")
+    if (not refund.refund_id or (previous and previous != refund.refund_id)
+            or refund.provider != provider.name or refund.provider_payment_id != s["duplicate_payment_id"]
+            or (refund.amount.minor, refund.amount.currency) != (amount.minor, amount.currency)):
+        raise ProviderRejected("refund identity mismatch")
+    if refund.status != "processed":
+        state = "pending" if refund.status == "pending" else "needs_review"
+        conn.execute(text("UPDATE ops.cases SET summary=summary || CAST(:patch AS jsonb) "
+                          "WHERE tenant_id=:t AND case_id=:c"),
+                     {"patch": json.dumps({"refund_id": refund.refund_id, "refund_state": state}),
+                      "t": tenant_id, "c": case_id})
+        return {"status": state, "refund_id": refund.refund_id, "amount_minor": amount.minor}
     store = SqlLedgerStore(conn)
     Ledger(store).post(tenant_id=tenant_id, idempotency_key=f"refund-overpaid:{s['duplicate_payment_id']}",
                        memo=f"refund of duplicate payment for {s['debit_id']} by {actor}", effective_at=now,
@@ -125,6 +146,7 @@ def refund_overpayment(conn: Connection, tenant_id: str, case_id: str, provider:
                        lines=[Line(OVERPAYMENTS, debit=amount), Line(clearing_account(s["provider"]), credit=amount)])
     conn.execute(text("UPDATE ops.cases SET status='closed', closed_at=:n, summary = summary || CAST(:x AS jsonb) "
                       "WHERE tenant_id=:t AND case_id=:c"),
-                 {"n": now, "x": json.dumps({"refund_id": refund.refund_id, "refunded_by": actor}), "t": tenant_id,
+                 {"n": now, "x": json.dumps({"refund_id": refund.refund_id, "refunded_by": actor,
+                                              "refund_state": "processed"}), "t": tenant_id,
                   "c": case_id})
     return {"status": "refunded", "refund_id": refund.refund_id, "amount_minor": amount.minor}

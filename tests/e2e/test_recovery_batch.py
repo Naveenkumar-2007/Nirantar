@@ -9,7 +9,7 @@ button, and a person replying from the inbox through the same gateway.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -100,7 +100,8 @@ def _app(app_engine: Engine, owner_engine: Engine, m: dict[str, Any], **extra: A
 
 @pytest.mark.asyncio
 async def test_batch_recovers_verified_money_against_a_holdout(app_engine: Engine, owner_engine: Engine,
-                                                               merchant: dict[str, Any]) -> None:
+                                                               merchant: dict[str, Any],
+                                                               record_property: Callable[[str, int], None]) -> None:
     from temporalio.testing import WorkflowEnvironment
     from temporalio.worker import Worker
 
@@ -181,6 +182,16 @@ async def test_batch_recovers_verified_money_against_a_holdout(app_engine: Engin
             sends = [a for a in report["actions"] if a["tool_name"] == "comms.send_whatsapp"]
             assert len([a for a in sends if a["status"] == "executed"]) == len(sent_to)
             assert all(a["policy_decision"] == "DENY" for a in sends if a["status"] == "denied")
+            record_property("dispatches", len(sent_to))
+            for arm in ("treatment", "holdout"):
+                money = report["financial_evidence"]["arms"][arm]
+                assert money["retained_minor"] == report["recovered"][arm]["value_minor"]
+                assert money["settled_minor"] == 0 and money["review_count"] == 0
+                for field in ("customers", "recovered"):
+                    record_property(f"{arm}_{field}", report["recovered"][arm][field])
+                for field in ("eligible_minor", "retained_minor", "settled_minor"):
+                    record_property(f"{arm}_{field}", money[field])
+            assert report["financial_evidence"]["bank_confirmed_minor"] is None
             with tenant_tx(t, app_engine) as c:
                 outcomes = c.execute(text(
                     "SELECT count(*), sum(value_minor) FROM experiments.outcomes WHERE experiment_id=:e AND verified"),
@@ -188,8 +199,114 @@ async def test_batch_recovers_verified_money_against_a_holdout(app_engine: Engin
             assert outcomes[0] == len(payers) + 1 and outcomes[1] == 49_900 * (len(payers) + 1)
             listed = (await api.get("/v1/recovery/batches", headers=h)).json()["items"]
             assert listed[0]["batch_id"] == bid and listed[0]["status"] == "completed"
+            costs = f"/v1/recovery/batches/{bid}/costs"
+            payload = {"channel_minor": 100, "operator_minor": 200, "inference_minor": 50,
+                       "evidence_sha256": "a" * 64}
+            assert report["financial_evidence"]["operations"]["cost_per_recovered_rupee"] is None
+            viewer = create_principal(app_engine, t, "reader", "user", ["viewer"])
+            vh = {"Authorization": "Bearer " + issue_api_key(app_engine, t, viewer).plaintext}
+            assert (await api.post(costs, headers=vh, json=payload)).status_code == 403
+            assert (await api.post(costs, headers=h, json=dict(payload, operator_minor=-1))).status_code == 422
+            first = (await api.post(costs, headers=h, json=payload)).json()
+            assert first["total_minor"] == 350
+            assert (await api.post(costs, headers=h, json=payload)).json() == first
+            corrected = dict(payload, inference_minor=100, evidence_sha256="b" * 64)
+            assert (await api.post(costs, headers=h, json=corrected)).status_code == 409
+            corrected["replaces"] = first["receipt"]
+            assert (await api.post(costs, headers=h, json=corrected)).json()["total_minor"] == 400
+            assert (await api.post(costs, headers=h, json=payload)).json()["current"] is False
+            saved = (await api.get(f"/v1/recovery/batches/{bid}", headers=h)).json()
+            assert saved["audit"]["valid"] and saved["audit"]["records"] == report["audit"]["records"] + 2
+            op = saved["financial_evidence"]["operations"]
+            assert op["cost_per_recovered_rupee"] == pytest.approx(400 / (49_900 * len(payers)))
     finally:
         await env.shutdown()
+
+
+def test_retired_prediction_cannot_trigger_notice(app_engine: Engine, merchant: dict[str, Any]) -> None:
+    import numpy as np
+
+    from nirantar.features.definitions import CATEGORICAL, FEATURE_SET_ID, NUMERIC
+    from nirantar.ml.models.m1_tenant import MODEL_NAME
+    from nirantar.ml.router import ModelRouter
+    from nirantar.ml.tenant_training import registry_name
+
+    class ControlledEstimator:
+        def predict_proba(self, _: Any) -> Any:
+            return np.array([[0.1, 0.9]])
+
+    m, t, now = merchant, merchant["tenant"], datetime.now(UTC)
+    with tenant_tx(t, app_engine) as c:
+        customer = next(x for x in m["subs"] if x not in m["no_consent"])
+        debit, sub = c.execute(text("UPDATE billing.debits SET status='scheduled' WHERE customer_id=:cu "
+                                    "RETURNING debit_id,subscription_id"), {"cu": customer}).one()
+        c.execute(text(
+            "INSERT INTO ai.model_versions (tenant_id,model_name,version,registry_name,stage,feature_set,"
+            "algorithm,data_source,metrics,baseline,gates,training,trained_at,stage_changed_at) "
+            "VALUES (:t,:m,'1',:r,'champion',:fs,'gbm','synthetic','{}','{}','{}','{}',:n,:n)"),
+            {"t": t, "m": MODEL_NAME, "r": registry_name(t), "fs": FEATURE_SET_ID, "n": now})
+        router = ModelRouter(loader=lambda *_: ControlledEstimator())
+        decision = router.score(c, t, subject_id=debit, entity_id=sub, now=now,
+                                features=dict.fromkeys(NUMERIC + CATEGORICAL, 0))
+        assert decision.served_by == "champion"
+        assert not batch.queue.current_notice(c, t, debit, decision.prediction_id, now - timedelta(seconds=1))
+        assert not batch.queue.current_notice(c, t, debit, "wrong_prediction", now)
+        assert not batch.queue.current_notice(c, new_id("ten"), debit, decision.prediction_id, now)
+        item = next(i for i in batch.queue.build(c, now)["items"] if i["subject_id"] == debit)
+        assert item["prediction_id"] == decision.prediction_id
+        # Simulate a mode change only inside this test transaction. No provider call.
+        snapshot = c.begin_nested()
+        connect_provider(c, t, "mock", "live", "env:unused", "env:unused")
+        assert not batch.queue.current_notice(c, t, debit, decision.prediction_id, now)
+        snapshot.rollback()
+        c.execute(text("UPDATE ai.model_versions SET registry_name='different_merchant' WHERE tenant_id=:t"), {"t": t})
+        assert not batch.queue.current_notice(c, t, debit, decision.prediction_id, now)
+        c.execute(text("UPDATE ai.model_versions SET registry_name=:r WHERE tenant_id=:t"),
+                  {"t": t, "r": registry_name(t)})
+    run = batch.launch(app_engine, t, [item["item_id"]], name="rollback", holdout_bp=0,
+                       window_days=1, actor="user:test", now=now)
+    with tenant_tx(t, app_engine) as c:
+        c.execute(text("UPDATE ai.model_versions SET stage='retired' WHERE tenant_id=:t"), {"t": t})
+        assert all(i["subject_id"] != debit for i in batch.queue.build(c, now)["items"])
+    gw = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": m["mock"],
+                                                       "comms": m["sink"]})
+    result = batch.execute_item(app_engine, gw, t, run["batch_id"], item["item_id"], now)
+    assert result["state"] == "skipped" and "risk decision" in result["why"]
+    assert not m["sink"].messages
+    with tenant_tx(t, app_engine) as c:
+        features = dict.fromkeys(NUMERIC + CATEGORICAL, 0.0)
+        features["smoothed_fail_rate"] = 0.6
+        later = now + timedelta(seconds=1)
+        prior = router.score(c, t, subject_id=debit, entity_id=sub, now=later, features=features)
+        assert prior.served_by == "prior"
+        assert batch.queue.current_notice(c, t, debit, prior.prediction_id, later)
+        features["smoothed_fail_rate"] = 0.05
+        latest = later + timedelta(seconds=1)
+        router.score(c, t, subject_id=debit, entity_id=sub, now=latest, features=features)
+        assert not batch.queue.current_notice(c, t, debit, prior.prediction_id, latest)
+        assert all(i["subject_id"] != debit for i in batch.queue.build(c, latest)["items"])
+
+
+def test_stale_failed_status_cannot_trigger_contact(app_engine: Engine, merchant: dict[str, Any]) -> None:
+    m, t, now = merchant, merchant["tenant"], datetime.now(UTC)
+    with tenant_tx(t, app_engine) as c:
+        chosen = [x for x in batch.queue.build(c, now)["items"]
+                  if x["kind"] == "failed_debit" and x["customer_id"] not in m["no_consent"]][:3]
+    ids = [x["item_id"] for x in chosen]
+    out = batch.launch(app_engine, t, ids, name="stale status", holdout_bp=0, window_days=2, actor="user:test", now=now)
+    gw = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": m["mock"],
+                                                       "comms": m["sink"]})
+    with tenant_tx(t, app_engine) as c:
+        for item, status in zip(chosen, ("authorized", "captured", "refunded"), strict=True):
+            assert c.execute(text("UPDATE billing.payments SET status=:s WHERE debit_id=:d"),
+                             {"s": status, "d": item["subject_id"]}).rowcount == 1
+        assert set(ids).isdisjoint(x["item_id"] for x in batch.queue.build(c, now)["items"])
+    for item_id in ids:
+        result = batch.execute_item(app_engine, gw, t, out["batch_id"], item_id, now)
+        assert result["state"] == "skipped" and "no longer eligible" in result["why"]
+    assert not m["sink"].messages
+    with tenant_tx(t, app_engine) as c:
+        assert c.scalar(text("SELECT count(*) FROM ops.actions WHERE agent_id=:a"), {"a": batch.AGENT}) == 0
 
 
 def test_stop_button_skips_remaining_items(app_engine: Engine, merchant: dict[str, Any]) -> None:
@@ -233,3 +350,148 @@ async def test_operator_reply_goes_through_the_gateway(app_engine: Engine, owner
         row = c.execute(text("SELECT agent_id, params->>'operator' AS op, status FROM ops.actions WHERE "
                              "tool_name='comms.operator_reply' AND status='executed'")).one()
     assert row.agent_id == "human_operator" and row.op.startswith("user:")
+
+
+def test_batch_proof_respects_window_and_freezes_on_close(app_engine: Engine, merchant: dict[str, Any]) -> None:
+    tenant, mock = merchant["tenant"], merchant["mock"]
+    now = datetime.now(UTC)
+    with tenant_tx(tenant, app_engine) as c:
+        items = batch.queue.build(c, now)["items"][:2]
+    launched = batch.launch(app_engine, tenant, [i["item_id"] for i in items], name="cutoff",
+                            holdout_bp=0, window_days=1, actor="user:test", now=now)
+    bid = launched["batch_id"]
+    end = now + timedelta(days=1)
+    gateway = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": mock,
+                                                       "comms": merchant["sink"]})
+    assert batch.execute_item(app_engine, gateway, tenant, bid, items[0]["item_id"], end)["state"] == "stopped"
+    assert merchant["sink"].messages == []
+    for item, paid_at in zip(items, [end - timedelta(seconds=1), end], strict=True):
+        payment = mock.charge(merchant["subs"][item["customer_id"]], succeed=True)
+        _deliver(app_engine, mock, tenant, "payment.captured", payment)
+        with tenant_tx(tenant, app_engine) as c:
+            c.execute(text("UPDATE billing.payments SET capture_observed_at=:ts WHERE debit_id=:d AND status='captured'"),
+                      {"ts": paid_at, "d": item["subject_id"]})
+    report = batch.measure_and_close(app_engine, tenant, bid, end)
+    import csv
+    import io
+
+    with tenant_tx(tenant, app_engine) as c:
+        exported = list(csv.DictReader(io.StringIO(batch.export_csv(c, tenant, bid))))
+    assert sum(int(row["recovered_minor"]) for row in exported) == 49_900
+    assert len([row for row in exported if row["payment_status"] == "captured"]) == 2
+    assert report["recovered"]["treatment"] == {"customers": 2, "recovered": 1, "value_minor": 49_900}
+    money = report["financial_evidence"]["arms"]["treatment"]
+    assert money["eligible_minor"] == 99_800
+    assert money["retained_minor"] == 49_900 and money["settled_minor"] == 0
+    assert report["financial_evidence"]["bank_confirmed_minor"] is None
+    for item in report["items"]:
+        captured = [p for p in item["payment_evidence"] if p["status"] == "captured"]
+        assert len(captured) == 1
+        assert captured[0]["amount_minor"] == 49_900
+        assert captured[0]["currency"] == "INR"
+        assert captured[0]["provider_payment_id"]
+        assert captured[0]["raw_event_id"]
+        assert captured[0]["first_observed_at"]
+    with tenant_tx(tenant, app_engine) as c:
+        c.execute(text("UPDATE billing.payments SET capture_observed_at=:ts WHERE debit_id=:d AND status='captured'"),
+                  {"ts": end - timedelta(seconds=5), "d": items[1]["subject_id"]})
+        assert batch.proof(c, tenant, bid)["recovered"] == report["recovered"]
+        from nirantar.api.queries import debit_detail, overview
+        from nirantar.experiments import service as experiments
+
+        # A second experiment observing the same debit must not double the merchant's total.
+        other = experiments.create_experiment(c, tenant, "overlap", {"treatment": 10000}, holdout_bp=0)
+        experiments.record_outcome(c, tenant, other, items[0]["customer_id"], items[0]["subject_id"],
+                                   "recovered", 49_900, True, end)
+        assert overview(c, end)["recovered"] == {"count": 1, "amount_minor": 49_900}
+        from nirantar.mcp.copilot_reads import t_recovery_trend
+
+        trend = t_recovery_trend(c, tenant, end, {})["verified_recovered_by_day"]
+        assert len(trend) == 1 and trend[0]["recovered"] == 1 and trend[0]["recovered_minor"] == 49_900
+        captured_id = next(i["attributed_payment_id"] for i in report["items"] if i["recovered"])
+        debit_id = items[0]["subject_id"]
+        detail = debit_detail(c, debit_id)
+        assert detail and detail["financial_evidence"]["state"] == "capture_only"
+
+    from nirantar.payments.settlements import snapshot
+
+    reference = next(p["provider_payment_id"] for i in report["items"] if i["recovered"]
+                     for p in i["payment_evidence"] if p["status"] == "captured")
+
+    class StatementFixture:
+        name = "mock"
+
+        def settlement_report(self, year: int, month: int) -> list[dict[str, Any]]:
+            return [dict(type="payment", entity_id=reference, amount=49_900, currency="INR",
+                         settlement_id="controlled", settlement_utr="controlled-utr", settled=True,
+                         debit=0, credit=49_800, fee=100, tax=0)]
+
+    statement = snapshot(app_engine, tenant, StatementFixture(), end.year, end.month)
+    with tenant_tx(tenant, app_engine) as c:
+        detail = debit_detail(c, debit_id)
+        assert detail
+        proof = detail["financial_evidence"]
+        assert proof["settlement_snapshot_id"] == statement["snapshot_id"]
+        assert proof["state"] == "settled" and proof["settled_minor"] == 49_900
+        assert proof["bank_confirmed_minor"] is None
+        assert batch.proof(c, tenant, bid)["financial_evidence"]["arms"]["treatment"]["settled_minor"] == 49_900
+        c.execute(text("UPDATE billing.payments SET status='refunded' WHERE payment_id=:id"), {"id": captured_id})
+        detail = debit_detail(c, debit_id)
+        assert detail and detail["financial_evidence"]["state"] == "review"
+        assert detail["financial_evidence"]["settled_minor"] is None
+        revised = batch.proof(c, tenant, bid)
+        assert revised["recovered"] == report["recovered"]
+        assert revised["financial_evidence"]["arms"]["treatment"]["retained_minor"] == 0
+        assert revised["financial_evidence"]["arms"]["treatment"]["review_count"] == 1
+        assert overview(c, end)["recovered"] == {"count": 0, "amount_minor": 0}
+        assert not t_recovery_trend(c, tenant, end, {})["verified_recovered_by_day"]
+
+
+def test_stop_during_link_creation_suppresses_message(app_engine: Engine, merchant: dict[str, Any],
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    tenant = merchant["tenant"]
+    now = datetime.now(UTC)
+    with tenant_tx(tenant, app_engine) as conn:
+        item_id = batch.queue.build(conn, now)["items"][0]["item_id"]
+    campaign = batch.launch(app_engine, tenant, [item_id], name="stop during dispatch",
+                            holdout_bp=0, window_days=1, actor="user:test", now=now)
+    batch_id = campaign["batch_id"]
+    mock = merchant["mock"]
+    create_link = mock.create_payment_link
+
+    def create_then_stop(request: Any) -> Any:
+        link = create_link(request)
+        batch.stop(app_engine, tenant, batch_id, "user:test", now)
+        return link
+
+    monkeypatch.setattr(mock, "create_payment_link", create_then_stop)
+    gateway = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": mock,
+                                                          "comms": merchant["sink"]})
+    result = batch.execute_item(app_engine, gateway, tenant, batch_id, item_id, now)
+    assert result == {"state": "stopped", "why": "batch stopped or expired"}
+    assert merchant["sink"].messages == []
+
+
+def test_promise_during_link_creation_pauses_batch(app_engine: Engine, merchant: dict[str, Any],
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    tenant, mock, now = merchant["tenant"], merchant["mock"], datetime.now(UTC)
+    with tenant_tx(tenant, app_engine) as c:
+        item = next(x for x in batch.queue.build(c, now)["items"] if x["customer_id"] not in merchant["no_consent"])
+    campaign = batch.launch(app_engine, tenant, [item["item_id"]], name="promise during dispatch",
+                            holdout_bp=0, window_days=1, actor="user:test", now=now)
+    create_link = mock.create_payment_link
+
+    def promise(request: Any) -> Any:
+        link = create_link(request)
+        with tenant_tx(tenant, app_engine) as c:
+            c.execute(text("INSERT INTO ops.promises (tenant_id,promise_id,debit_id,customer_id,source,status,created_at)"
+                           " VALUES (:t,'promise',:d,:c,'operator','open',:n)"),
+                      {"t": tenant, "d": item["subject_id"], "c": item["customer_id"], "n": now})
+        return link
+
+    monkeypatch.setattr(mock, "create_payment_link", promise)
+    gateway = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": mock,
+                                                           "comms": merchant["sink"]})
+    result = batch.execute_item(app_engine, gateway, tenant, campaign["batch_id"], item["item_id"], now)
+    assert result["state"] == "skipped" and "promise" in result["why"]
+    assert merchant["sink"].messages == []

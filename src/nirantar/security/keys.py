@@ -11,10 +11,13 @@ import hashlib
 import hmac
 import os
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import Engine, text
+from sqlalchemy.engine import Connection
 
 from nirantar.core.clock import Clock, SystemClock
 from nirantar.core.errors import NirantarError
@@ -68,20 +71,44 @@ def create_principal(engine: Engine, tenant_id: str, name: str, kind: str, roles
 
 def issue_api_key(engine: Engine, tenant_id: str, principal_id: str, expires_at: datetime | None = None) -> IssuedKey:
     validate_tenant_id(tenant_id)
+    with tenant_tx(tenant_id, engine) as conn:
+        return _issue(conn, tenant_id, principal_id, expires_at)
+
+
+def _issue(conn: Connection, tenant_id: str, principal_id: str, expires_at: datetime | None) -> IssuedKey:
     key_id = new_id("key")
     secret = secrets.token_urlsafe(32)
-    with tenant_tx(tenant_id, engine) as c:
-        c.execute(
-            text(
-                "INSERT INTO core.api_keys (tenant_id, key_id, principal_id, key_hash, expires_at) "
-                "VALUES (:t, :k, :p, :h, :e)"
-            ),
-            {"t": tenant_id, "k": key_id, "p": principal_id, "h": _hash(secret), "e": expires_at},
-        )
+    conn.execute(
+        text("INSERT INTO core.api_keys (tenant_id, key_id, principal_id, key_hash, expires_at) "
+             "VALUES (:t, :k, :p, :h, :e)"),
+        {"t": tenant_id, "k": key_id, "p": principal_id, "h": _hash(secret), "e": expires_at},
+    )
     return IssuedKey(key_id, f"nk_{tenant_id}.{key_id}.{secret}")
 
 
+def rotate_api_key(conn: Connection, tenant_id: str, key_id: str, now: datetime) -> IssuedKey | None:
+    """Replace an active credential atomically and preserve its principal and expiry."""
+    row = conn.execute(text(
+        "UPDATE core.api_keys AS k SET revoked_at=:now FROM core.principals AS p "
+        "WHERE k.tenant_id=:t AND k.key_id=:k AND k.revoked_at IS NULL "
+        "AND (k.expires_at IS NULL OR k.expires_at > :now) "
+        "AND p.tenant_id=k.tenant_id AND p.principal_id=k.principal_id AND p.status='active' "
+        "RETURNING k.principal_id, k.expires_at"),
+        {"t": tenant_id, "k": key_id, "now": now}).one_or_none()
+    if row is None:
+        return None
+    return _issue(conn, tenant_id, row.principal_id, row.expires_at)
+
+
 def authenticate_api_key(engine: Engine, presented: str, clock: Clock | None = None) -> Principal:
+    with api_key_transaction(engine, presented, clock) as (principal, _):
+        return principal
+
+
+@contextmanager
+def api_key_transaction(engine: Engine, presented: str,
+                        clock: Clock | None = None) -> Iterator[tuple[Principal, Connection]]:
+    """Authenticate on every request and reuse the same tenant transaction for short operations."""
     now = (clock or SystemClock()).now()
     try:
         body = presented.removeprefix("nk_")
@@ -92,7 +119,8 @@ def authenticate_api_key(engine: Engine, presented: str, clock: Clock | None = N
     with tenant_tx(tenant_id, engine) as c:
         row = c.execute(
             text(
-                "SELECT k.key_hash, k.expires_at, k.revoked_at, p.principal_id, p.kind, p.roles, p.status "
+                "SELECT k.key_hash, k.expires_at, k.revoked_at, k.last_used_at, "
+                "p.principal_id, p.kind, p.roles, p.status "
                 "FROM core.api_keys k JOIN core.principals p "
                 "ON p.tenant_id = k.tenant_id AND p.principal_id = k.principal_id "
                 "WHERE k.tenant_id = :t AND k.key_id = :k"
@@ -105,11 +133,15 @@ def authenticate_api_key(engine: Engine, presented: str, clock: Clock | None = N
             raise AuthError("invalid credentials")
         if row.expires_at is not None and row.expires_at <= now:
             raise AuthError("invalid credentials")
-        c.execute(
-            text("UPDATE core.api_keys SET last_used_at = :n WHERE tenant_id = :t AND key_id = :k"),
-            {"n": now, "t": tenant_id, "k": key_id},
-        )
-    return Principal(tenant_id, row.principal_id, row.kind, tuple(row.roles))
+        # Avoid a no-op round trip on busy keys. Recheck the cutoff in SQL for concurrent first uses.
+        cutoff = now - timedelta(minutes=1)
+        if row.last_used_at is None or row.last_used_at < cutoff:
+            c.execute(
+                text("UPDATE core.api_keys SET last_used_at = :n WHERE tenant_id = :t AND key_id = :k "
+                     "AND (last_used_at IS NULL OR last_used_at < :cutoff)"),
+                {"n": now, "t": tenant_id, "k": key_id, "cutoff": cutoff},
+            )
+        yield Principal(tenant_id, row.principal_id, row.kind, tuple(row.roles)), c
 
 
 def revoke_api_key(engine: Engine, tenant_id: str, key_id: str, clock: Clock | None = None) -> None:

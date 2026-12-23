@@ -119,7 +119,7 @@ class ToolGateway:
                     decision = evaluate(ActionRequest(**{**request.__dict__, "environment": self.environment}),
                                         self.policy_config(c, tenant_id))
         ids = [h.policy_id for h in decision.hits] if decision else []
-        if tool.approval == "always":
+        if tool.approval == "always" and (decision is None or decision.outcome == Outcome.ALLOW):
             return {"outcome": Outcome.REQUIRE_APPROVAL.value, "messages": ["always needs a person's approval"],
                     "policy_ids": ids}
         if decision is None:
@@ -153,8 +153,18 @@ class ToolGateway:
             c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:t || '/' || :k, 0))"),
                       {"t": tenant_id, "k": key})
             existing = c.execute(
-                text("SELECT action_id, status, result, approval_id, updated_at FROM ops.actions "
+                text("SELECT action_id, status, result, approval_id, updated_at, "
+                     "agent_id, tool_name, params_hash, case_id "
+                     "FROM ops.actions "
                      "WHERE tenant_id=:t AND idempotency_key=:k"), {"t": tenant_id, "k": key}).one_or_none()
+            if existing is not None and (
+                existing.agent_id != agent_id or existing.tool_name != tool_name
+                or existing.params_hash != params_hash or existing.case_id != case_id
+            ):
+                self._audit(c, tenant_id, agent_id, "tool.idempotency_conflict", self.clock,
+                            {"action_id": existing.action_id, "tool": tool_name})
+                return ToolResult("invalid", existing.action_id,
+                                  error="idempotency key is already bound to a different request")
             # Executed actions are never repeated. Denials are NOT cached: they depend on time (contact windows),
             # consent and fatigue, so a retry re-evaluates policy on the same action row.
             if existing is not None and existing.status in ("executed", "verified"):
@@ -165,6 +175,11 @@ class ToolGateway:
             if (existing is not None and existing.status == "executing"
                     and now - existing.updated_at < EXECUTING_LEASE):
                 return ToolResult("in_progress", existing.action_id, approval_id=existing.approval_id)
+            if existing is not None and existing.status in ("executing", "failed") and not tool.idempotent:
+                self._audit(c, tenant_id, agent_id, "tool.reconciliation_required", self.clock,
+                            {"action_id": existing.action_id, "tool": tool_name})
+                return ToolResult("needs_info", existing.action_id, dict(existing.result or {}),
+                                  error="external outcome must be reconciled before this action can be retried")
             action_id = existing.action_id if existing else new_id("act")
             decision: Decision | None = None
             pause = _paused_reason(c, tenant_id, agent_id, tool)
@@ -175,7 +190,9 @@ class ToolGateway:
                 if request is not None:
                     decision = evaluate(ActionRequest(**{**request.__dict__, "environment": self.environment}),
                                         self.policy_config(c, tenant_id))
-            if tool.approval == "always" and pause is None:
+            if tool.approval == "always" and pause is None and (
+                decision is None or decision.outcome == Outcome.ALLOW
+            ):
                 decision = Decision(Outcome.REQUIRE_APPROVAL, decision.hits if decision else (),
                                     decision.policy_version if decision else "n/a")
             status = "proposed"
@@ -189,11 +206,25 @@ class ToolGateway:
             elif decision.outcome == Outcome.REQUIRE_APPROVAL:
                 if approval_token:
                     try:
-                        approval_id = redeem(c, approval_token, tenant_id, tool_name, params_hash, now)
+                        approval_id = redeem(c, approval_token, tenant_id, tool_name, params_hash, now,
+                                             action_id=action_id,
+                                             approval_id=existing.approval_id if existing else None)
                         status = "executing"
                     except ApprovalError as exc:
                         return ToolResult("denied", action_id, decision=decision, error=f"approval: {exc}")
                 else:
+                    if existing is not None and existing.status == "pending_approval":
+                        pending = c.execute(text(
+                            "SELECT status, expires_at FROM ops.approvals WHERE tenant_id=:t AND action_id=:a "
+                            "AND approval_id=:id"), {"t": tenant_id, "a": action_id,
+                                                     "id": existing.approval_id}).one_or_none()
+                        if pending and pending.status == "pending" and pending.expires_at > now:
+                            return ToolResult("pending_approval", action_id, approval_id=existing.approval_id,
+                                              decision=decision)
+                        if pending and pending.status in ("granted", "used"):
+                            return ToolResult("in_progress", action_id, approval_id=existing.approval_id)
+                        return ToolResult("denied", action_id, approval_id=existing.approval_id,
+                                          error="approval is unavailable, denied or expired")
                     status = "pending_approval"
             if existing is None:
                 c.execute(

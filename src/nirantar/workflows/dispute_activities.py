@@ -63,7 +63,10 @@ class DisputeActivities:
                                  {"t": step.tenant_id}).scalar_one()
             min_win = settings.model(c, step.tenant_id, "operations", Operations).disputes.min_win_probability
         prob = win_probability_prior(items)
-        text_, source = draft_representment(items, self.d.llm)
+        from nirantar.llm.usage import llm_scope
+
+        with llm_scope(self.d.engine, step.tenant_id):
+            text_, source = draft_representment(items, self.d.llm)
         pdf = render_pack(merchant=merchant, dispute=dict(d), items=items, summary=text_, generated_at=now)
         uri, sha = objectstore.put(step.tenant_id, "dispute_pack", pdf, "application/pdf")
         enough_time = respond_by_ok(d["respond_by"], now)

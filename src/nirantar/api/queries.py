@@ -12,6 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from nirantar.experiments.service import analyze
+from nirantar.recovery.financial_proof import debit_evidence
+from nirantar.recovery.history import INTACT_CAPTURES
 
 
 def _rows(conn: Connection, sql: str, **params: Any) -> list[dict[str, Any]]:
@@ -46,40 +48,66 @@ def page(rows: list[dict[str, Any]], limit: int, ts_key: str, id_key: str) -> di
     return {"items": rows, "next_cursor": nxt}
 
 
+def _verified_recoveries(conn: Connection, since: datetime | None = None) -> Any:
+    """One currently intact capture per previously failed debit across all experiments."""
+    return conn.execute(text(f"""
+        SELECT count(*) AS n, coalesce(sum(amount_minor),0) AS minor FROM ({INTACT_CAPTURES}) verified
+        WHERE CAST(:since AS timestamptz) IS NULL OR captured_at>=:since
+    """), {"since": since}).one()
+
+
+def recovery_trend(conn: Connection, since: datetime, until: datetime) -> list[dict[str, Any]]:
+    rows = conn.execute(text(f"""
+        SELECT (captured_at AT TIME ZONE 'UTC')::date AS day, count(*) AS recovered,
+               sum(amount_minor) AS recovered_minor FROM ({INTACT_CAPTURES}) verified
+        WHERE captured_at>=:since AND captured_at<=:until GROUP BY 1 ORDER BY 1
+    """), {"since": since, "until": until})
+    return [dict(row) for row in rows.mappings()]
+
+
 def overview(conn: Connection, now: datetime) -> dict[str, Any]:
-    debits = _rows(conn, "SELECT status, count(*) AS n, coalesce(sum(amount_minor),0) AS amount_minor "
-                         "FROM billing.debits GROUP BY status")
-    by = {r["status"]: r for r in debits}
-    total = sum(r["n"] for r in debits)
-    failed_ever: int = conn.execute(text(
-        "SELECT count(DISTINCT debit_id) FROM billing.payments WHERE status='failed' AND debit_id IS NOT NULL"
-    )).scalar_one()
-    recovered = conn.execute(text(
-        "SELECT count(*), coalesce(sum(value_minor),0) FROM experiments.outcomes WHERE verified AND "
-            "outcome='recovered' "
-        "AND value_minor > 0")).one()
-    actions = _rows(conn, "SELECT status, count(*) AS n FROM ops.actions WHERE created_at > :since GROUP BY status",
-                    since=now - timedelta(days=30))
-    pending_approvals: int = conn.execute(text("SELECT count(*) FROM ops.approvals WHERE "
-        "status='pending'")).scalar_one()
-    # the experiment the recovery outcomes are recorded against (checkout recovery reports on its own page)
-    exps = _rows(conn, "SELECT e.experiment_id, e.name FROM experiments.experiments e "
-                       "ORDER BY (SELECT max(observed_at) "
-                       "FROM experiments.outcomes o WHERE o.tenant_id=e.tenant_id AND o.experiment_id=e.experiment_id) "
-                       "DESC NULLS LAST, e.created_at DESC LIMIT 1")
-    incremental = analyze(conn, conn.execute(text("SELECT current_setting('app.tenant_id', true)")).scalar_one(),
-                          exps[0]["experiment_id"]) if exps else None
-    open_cases: int = conn.execute(text("SELECT count(*) FROM ops.cases WHERE status <> 'closed'")).scalar_one()
+    # One statement snapshot for all headline totals. Only bounded status groups are aggregated into JSON.
+    row = conn.execute(text(f"""
+        WITH debit_counts AS (
+            SELECT status, count(*) AS n, coalesce(sum(amount_minor),0) AS amount_minor
+            FROM billing.debits GROUP BY status
+        ), action_counts AS (
+            SELECT status, count(*) AS n FROM ops.actions WHERE created_at > :since GROUP BY status
+        ), latest_experiment AS (
+            SELECT e.tenant_id, e.experiment_id, e.name FROM experiments.experiments e
+            ORDER BY (SELECT max(observed_at) FROM experiments.outcomes o
+                      WHERE o.tenant_id=e.tenant_id AND o.experiment_id=e.experiment_id)
+                     DESC NULLS LAST, e.created_at DESC LIMIT 1
+        )
+        SELECT (SELECT jsonb_object_agg(d.status, to_jsonb(d)) FROM debit_counts d) AS debits,
+               (SELECT jsonb_object_agg(status, n) FROM action_counts) AS actions,
+               (SELECT count(DISTINCT debit_id) FROM billing.payments
+                WHERE status='failed' AND debit_id IS NOT NULL) AS failed,
+               (SELECT count(*) FROM ops.approvals WHERE status='pending' AND expires_at>:n) AS pending,
+               (SELECT count(*) FROM ops.cases WHERE status<>'closed') AS open_cases,
+               (SELECT settings FROM core.tenants WHERE tenant_id=current_setting('app.tenant_id', true)) AS settings,
+               (SELECT to_jsonb(e) FROM latest_experiment e) AS experiment,
+               count(*) AS recovered, coalesce(sum(amount_minor),0) AS minor
+        FROM ({INTACT_CAPTURES}) verified
+    """), {"n": now, "since": now - timedelta(days=30)}).one()
+    by = row.debits or {}
+    settings = row.settings or {}
+    experiment = None
+    if row.experiment:
+        e = row.experiment
+        experiment = {"id": e["experiment_id"], "name": e["name"],
+                      "analysis": analyze(conn, e["tenant_id"], e["experiment_id"])}
     return {
-        "debits": {"total": total, "by_status": by},
-        "failed_debits": failed_ever,
-        "recovered": {"count": recovered[0], "amount_minor": int(recovered[1])},
-        "recovery_rate": (recovered[0] / failed_ever) if failed_ever else None,
-        "agent_actions_30d": {r["status"]: r["n"] for r in actions},
-        "pending_approvals": pending_approvals,
-        "open_cases": open_cases,
-        "experiment": {"id": exps[0]["experiment_id"], "name": exps[0]["name"], "analysis": incremental}
-        if exps else None,
+        "demo": settings.get("demo") is True,
+        "demo_scenario": settings.get("scenario") if settings.get("demo") is True else None,
+        "debits": {"total": sum(d["n"] for d in by.values()), "by_status": by},
+        "failed_debits": row.failed,
+        "recovered": {"count": row.recovered, "amount_minor": int(row.minor)},
+        "recovery_rate": (row.recovered / row.failed) if row.failed else None,
+        "agent_actions_30d": row.actions or {},
+        "pending_approvals": row.pending,
+        "open_cases": row.open_cases,
+        "experiment": experiment,
     }
 
 
@@ -120,7 +148,7 @@ def debit_detail(conn: Connection, debit_id: str) -> dict[str, Any] | None:
     labels = _rows(conn, "SELECT label_name, value, observed_at FROM ai.labels WHERE subject_id=:d", d=debit_id)
     timeline.sort(key=lambda x: x["at"])
     return {"debit": d[0], "case": case[0] if case else None, "predictions": preds, "labels": labels,
-            "timeline": timeline}
+            "timeline": timeline, "financial_evidence": debit_evidence(conn, d[0])}
 
 
 def agent_activity(conn: Connection, limit: int, cursor: str | None, agent: str | None) -> dict[str, Any]:
@@ -134,11 +162,13 @@ def agent_activity(conn: Connection, limit: int, cursor: str | None, agent: str 
 
 
 def approvals(conn: Connection, status: str) -> list[dict[str, Any]]:
-    return _rows(conn, "SELECT a.approval_id, a.action_id, a.reason, a.status, a.requested_at, a.requested_by, "
+    return _rows(conn, "SELECT a.approval_id, a.action_id, a.reason, a.effective_status AS status, "
+                       "a.requested_at, a.requested_by, "
                        "a.tool_name, a.expires_at, a.decided_by, a.decided_at, x.params, x.case_id FROM "
-                           "ops.approvals a "
+                       "(SELECT *, CASE WHEN status='pending' AND expires_at<=now() THEN 'expired' "
+                       "ELSE status END AS effective_status FROM ops.approvals) a "
                        "LEFT JOIN ops.actions x ON x.tenant_id=a.tenant_id AND x.action_id=a.action_id "
-                       "WHERE a.status=:s ORDER BY a.requested_at DESC LIMIT 200", s=status)
+                       "WHERE a.effective_status=:s ORDER BY a.requested_at DESC LIMIT 200", s=status)
 
 
 def compliance(conn: Connection, since: datetime) -> dict[str, Any]:
@@ -254,11 +284,9 @@ def today(conn: Connection, now: datetime, tz: str = "Asia/Kolkata") -> dict[str
     promises_today = one("SELECT count(*) AS n FROM ops.promises WHERE status='open' AND promised_date=:d", d=d0)
     broken_week = one("SELECT count(*) AS n FROM ops.promises WHERE status='broken' AND resolved_at >= :s",
                       s=day_start - timedelta(days=7))
-    approvals = one("SELECT count(*) AS n FROM ops.approvals WHERE status='pending'")
+    approvals = one("SELECT count(*) AS n FROM ops.approvals WHERE status='pending' AND expires_at>:n", n=now)
     incidents = one("SELECT count(*) AS n FROM core.payment_incidents WHERE status='open'")
-    recovered_week = one("SELECT count(*) AS n, coalesce(sum(value_minor),0) AS minor FROM experiments.outcomes "
-                         "WHERE verified AND outcome='recovered' AND value_minor > 0 AND observed_at >= :s",
-                         s=day_start - timedelta(days=7))
+    recovered_week = _verified_recoveries(conn, day_start - timedelta(days=7))
     return {
         "date": d0.isoformat(), "timezone": tz,
         "collected_today": {"n": collected.n, "minor": int(collected.minor)},

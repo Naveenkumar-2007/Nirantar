@@ -20,7 +20,7 @@ import pandas as pd
 import pyarrow as pa
 from pyiceberg.catalog import Catalog
 from pyiceberg.catalog.sql import SqlCatalog
-from pyiceberg.exceptions import NoSuchTableError
+from pyiceberg.exceptions import CommitFailedException, NoSuchTableError
 from pyiceberg.expressions import EqualTo, Reference
 from pyiceberg.expressions.literals import literal
 from pyiceberg.table import Table
@@ -109,20 +109,41 @@ class Lake:
         if data.num_rows == 0:
             return 0
         _only_tenant(data, tenant_id)
-        tbl = self._table(name, data.schema)
-        tbl.append(_conform(data, tbl))
+        self._write(name, tenant_id, data, replace=False)
         return int(data.num_rows)
 
     def replace_tenant(self, name: str, tenant_id: str, data: pa.Table) -> int:
         """Atomically replace one tenant's partition (silver/gold rebuilds). Other tenants are untouched."""
         validate_tenant_id(tenant_id)
         _only_tenant(data, tenant_id)
-        tbl = self._table(name, data.schema)
-        with warnings.catch_warnings():   # first write of a tenant: nothing to delete yet, which is fine
-            warnings.filterwarnings("ignore", message="Delete operation did not match any records")
-            tbl.overwrite(_conform(data, tbl), overwrite_filter=_tenant_filter(tenant_id))
+        self._write(name, tenant_id, data, replace=True)
         rows: int = data.num_rows
         return rows
+
+    def _write(self, name: str, tenant_id: str, data: pa.Table, *, replace: bool) -> None:
+        tbl = self._table(name, data.schema)
+        for attempt in range(2):
+            snapshot = tbl.metadata.current_snapshot_id
+            payload = _conform(data, tbl)
+            try:
+                if replace:
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", message="Delete operation did not match any records")
+                        tbl.overwrite(payload, overwrite_filter=_tenant_filter(tenant_id))
+                else:
+                    tbl.append(payload)
+                return
+            except CommitFailedException:
+                # A definite rejection is safe to retry. Never replay an unknown commit outcome.
+                if attempt or tbl.metadata.current_snapshot_id != snapshot:
+                    raise
+                fresh = self.catalog.load_table(name)
+                if (fresh.metadata.table_uuid != tbl.metadata.table_uuid
+                        or fresh.metadata.current_snapshot_id == snapshot):
+                    raise
+                if replace and _partition_files(tbl, tenant_id) != _partition_files(fresh, tenant_id):
+                    raise  # A newer result for this tenant must not be overwritten by a stale rebuild.
+                tbl = fresh
 
     def read(self, name: str, tenant_id: str, columns: tuple[str, ...] | None = None) -> pd.DataFrame:
         validate_tenant_id(tenant_id)
@@ -141,6 +162,11 @@ class Lake:
         except NoSuchTableError:
             return None
         return None if snap is None else {"snapshot_id": snap.snapshot_id, "timestamp_ms": snap.timestamp_ms}
+
+
+def _partition_files(tbl: Table, tenant_id: str) -> set[tuple[str, tuple[str, ...]]]:
+    return {(task.file.file_path, tuple(sorted(f.file_path for f in task.delete_files)))
+            for task in tbl.scan(row_filter=_tenant_filter(tenant_id)).plan_files()}
 
 
 def _conform(data: pa.Table, tbl: Table) -> pa.Table:

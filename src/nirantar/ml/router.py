@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -110,9 +111,33 @@ class ModelRouter:
         if missing:
             raise ValueError(f"serving contract violated: missing features {sorted(missing)}")
         live = conn.execute(text("SELECT version, registry_name, stage, canary_share, feature_set FROM ai.model_versions "
-                                 "WHERE tenant_id=:t AND model_name=:m AND stage IN ('shadow','canary','champion')"),
-                            {"t": tenant_id, "m": model}).all()
+                                 "WHERE tenant_id=:t AND model_name=:m AND stage IN ('shadow','canary','champion') "
+                                 "AND feature_set=:fs AND (data_source='tenant' OR NOT EXISTS "
+                                 "(SELECT 1 FROM core.provider_accounts WHERE tenant_id=:t AND mode='live'))"),
+                            {"t": tenant_id, "m": model, "fs": FEATURE_SET_ID}).all()
+        from nirantar.ml.tenant_training import registry_name
+
         x = pd.DataFrame([features])
+        predictions: dict[str, float] = {}
+        failed = []
+        for candidate in live:
+            if (candidate.registry_name != registry_name(tenant_id, model)
+                    or not candidate.version.isascii() or not candidate.version.isdecimal()):
+                failed.append("invalid_registry_binding")
+                continue
+            try:
+                fitted = self._model(candidate.registry_name, candidate.version)
+                probability = float(fitted.predict_proba(x)[0, 1])
+                if not 0 <= probability <= 1:
+                    raise ValueError("invalid probability")
+            except Exception as exc:
+                # Refuse bad artifacts without exposing storage URLs or feature data.
+                failed.append(type(exc).__name__)
+                continue
+            predictions[candidate.version] = probability
+        if failed:
+            logging.getLogger(__name__).warning("Skipped unavailable model versions: %s", failed)
+            live = [v for v in live if v.version in predictions]
         champion = next((v for v in live if v.stage == "champion"), None)
         canary = next((v for v in live if v.stage == "canary"), None)
         decider = canary if canary is not None and bucket(tenant_id, entity_id, model) < canary.canary_share \
@@ -125,10 +150,8 @@ class ModelRouter:
         entries: list[tuple[str, str, float]] = [] if prior is None else [
             (prior[0], "decision" if decider is None else "reference", float(prior[1].predict_proba(x)[0, 1]))]
         for v in live:
-            if v.feature_set != FEATURE_SET_ID:
-                continue                       # a version trained on another feature set can't read these features
             role = "decision" if decider is not None and v.version == decider.version else "shadow"
-            entries.append((v.version, role, float(self._model(v.registry_name, v.version).predict_proba(x)[0, 1])))
+            entries.append((v.version, role, predictions[v.version]))
         feats_json = {k: (v.item() if hasattr(v, "item") else v) for k, v in features.items()}
         for version, role, p in entries:
             pid = new_id("prd")
@@ -137,8 +160,9 @@ class ModelRouter:
                 "features_hash, score, output, predicted_at) VALUES (:t, :p, :m, :v, :s, :h, :sc, CAST(:o AS jsonb), :n)"),
                 {"t": tenant_id, "p": pid, "m": model, "v": version, "s": subject_id,
                  "h": sha256_hex({"fs": FEATURE_SET_ID, "f": feats_json}), "sc": p, "n": now,
-                 "o": json.dumps({"role": role, "feature_set": FEATURE_SET_ID, "entity_id": entity_id,
-                                  "served_by": served_by, "features": feats_json, **(context or {})}, default=str)})
+                 "o": json.dumps({**(context or {}), "role": role, "feature_set": FEATURE_SET_ID,
+                                  "entity_id": entity_id, "served_by": served_by, "features": feats_json,
+                                  "unavailable_models": failed}, default=str)})
             scored.append(Scored(version, role, p, pid))
         chosen = next(s for s in scored if s.role == "decision")
         return Decision(chosen.score, chosen.version, chosen.prediction_id, served_by, scored)

@@ -54,16 +54,20 @@ def test_agency_handoff_flow_with_signed_updates(app_engine: Engine, world: dict
     assert isinstance(t, str) and isinstance(lender, Identity) and isinstance(agency, Identity)
     with tenant_tx(t, app_engine) as c:
         task = create_task(c, t, "collections.agency_handoff", agency.card.name, "outbound",
-                           handoff_request("loan_42", 45, 500_000, ["extend_1_month"], []))
+                           {**handoff_request("loan_42", 45, 500_000, ["extend_1_month"], []),
+                            "customer_id": "cus_borrower"})
         transition(c, t, task, TaskState.WORKING)
         # agency reports two attempts: one inside RBI hours, one at 21:00 IST (violation)
         for at, party in ((NOW, "borrower"), (datetime(2026, 10, 5, 15, 30, tzinfo=UTC), "borrower"),
                           (NOW + timedelta(minutes=1), "relative")):
             msg = agency.sign(task, lender.card.name, "task.update",
-                              {"attempt": {"at": at.isoformat(), "channel": "voice", "contacted_party": party,
+                              {"attempt": {"at": (at - timedelta(days=1)).isoformat(), "channel": "voice",
+                                           "contacted_party": party,
                                            "outcome": "ptp"}}, NOW)
-            accept(c, t, lender.card.name, msg, NOW)
-            res = record_agency_attempt(c, t, task, "cus_borrower", msg.body["attempt"])
+            res = record_agency_attempt(c, t, lender.card.name, msg, NOW)
+            assert res["logged"]
+            retry = agency.sign(task, lender.card.name, "task.update", msg.body, NOW)
+            assert not record_agency_attempt(c, t, lender.card.name, retry, NOW)["logged"]
             if at.hour == 15:
                 assert res["violations"] == ["IN-RBI-RBC-RECOVERY-HOURS-001"]
             if party == "relative":
@@ -71,8 +75,29 @@ def test_agency_handoff_flow_with_signed_updates(app_engine: Engine, world: dict
         final = agency.sign(task, lender.card.name, "task.result", {"status": "ptp_obtained"}, NOW)
         accept(c, t, lender.card.name, final, NOW)
         transition(c, t, task, TaskState.COMPLETED, {"agency_result": "ptp_obtained"})
+        with pytest.raises(A2AError, match="active handoff"):
+            record_agency_attempt(c, t, lender.card.name, agency.sign(
+                task, lender.card.name, "task.update", msg.body, NOW), NOW)
         logged = c.execute(text("SELECT status FROM ops.contacts ORDER BY at")).scalars().all()
-    assert logged.count("violation") == 2 and "ptp" in logged
+    assert len(logged) == 3 and logged.count("violation") == 2 and "ptp" in logged
+
+
+def test_agency_contact_requires_task_binding_and_valid_report(app_engine: Engine, world: dict[str, object]) -> None:
+    t, lender, agency = world["t"], world["lender"], world["agency"]
+    assert isinstance(t, str) and isinstance(lender, Identity) and isinstance(agency, Identity)
+    with tenant_tx(t, app_engine) as c:
+        task = create_task(c, t, "collections.agency_handoff", agency.card.name, "outbound",
+                           {"customer_id": "cus_1"})
+        transition(c, t, task, TaskState.WORKING)
+        attempt = {"at": NOW.isoformat(), "channel": "sms", "contacted_party": "borrower"}
+        other = Identity.create("other", "Other", ["collections.work_case"], "https://other.example")
+        trust(c, t, other.card)
+        for signer, fields in [(other, {}), (agency, {"customer_id": "cus_2"}),
+                               (agency, {"at": "2026-10-05T06:00:00"}), (agency, {"outcome": "paid"})]:
+            msg = signer.sign(task, lender.card.name, "task.update", {"attempt": {**attempt, **fields}}, NOW)
+            with pytest.raises(A2AError):
+                record_agency_attempt(c, t, lender.card.name, msg, NOW)
+        assert not c.execute(text("SELECT 1 FROM ops.contacts WHERE tenant_id=:t"), {"t": t}).first()
 
 
 def test_signature_replay_staleness_and_revocation(app_engine: Engine, world: dict[str, object]) -> None:

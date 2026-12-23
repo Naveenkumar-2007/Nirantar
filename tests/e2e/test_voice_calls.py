@@ -42,6 +42,7 @@ from nirantar.db.session import tenant_tx
 from nirantar.mcp.gateway import ToolGateway
 from nirantar.mcp.tools import AGENT_SCOPES, TOOLS
 from nirantar.payments.providers.mock import MockProvider
+from nirantar.security.keys import create_principal, issue_api_key
 from nirantar.settings import service as settings
 from nirantar.voice import calls
 from nirantar.voice.exotel import ExotelClient
@@ -96,6 +97,38 @@ def world(app_engine: Engine, owner_engine: Engine) -> Iterator[dict[str, Any]]:
     yield {"tenant": t, "customer": cust, "debit": debit, "gw": gw, "fake": fake, "sink": sink, "mock": mock}
 
 
+def test_failure_callback_requires_provider_truth_and_is_terminal(app_engine, world):
+    from unittest.mock import Mock
+
+    t = world["tenant"]
+    with tenant_tx(t, app_engine) as c:
+        settings.update(c, t, "policy", {"voice_registered": True}, actor="user:owner",
+                        reason="synthetic call", now=datetime.now(UTC), expected_version=0)
+    placed = world["gw"].call(tenant_id=t, agent_id="conversation_agent", tool_name="comms.place_call",
+                              args={"customer_id": world["customer"], "debit_id": world["debit"]},
+                              idempotency_key=new_id("vcall"))
+    assert placed.status == "executed"
+    provider = Mock()
+    client = TestClient(create_app(Services(engine=app_engine, extra={"exotel_status_client": provider})))
+    path = f"/webhooks/exotel/{t}"
+    sid = world["fake"].sid(1)
+    callback = {"CallSid": sid, "Status": "failed", "Duration": "999"}
+    assert client.post(path, json={**callback, "Status": "ringing"}).status_code == 400
+    assert client.post(path, json={**callback, "CallSid": "unknown"}).json() == {"updated": 0}
+    provider.get_call.assert_not_called()
+    provider.get_call.side_effect = TimeoutError()
+    assert client.post(path, json=callback).status_code == 503
+    provider.get_call.side_effect = None
+    provider.get_call.return_value = {"Sid": sid, "Status": "in-progress"}
+    assert client.post(path, json=callback).status_code == 409
+    provider.get_call.return_value = {"Sid": sid, "Status": "failed", "Duration": "3"}
+    assert client.post(path, json=callback).json() == {"updated": 1}
+    assert client.post(path, json=callback).json() == {"updated": 0}
+    with tenant_tx(t, app_engine) as c:
+        assert tuple(c.execute(text("SELECT status,duration_s FROM comms.calls WHERE call_sid=:s"),
+                               {"s": sid}).one()) == ("failed", 3)
+
+
 def test_voice_call_promise_link_transcript_and_status(app_engine: Engine, owner_engine: Engine,
                                                        world: dict[str, Any]) -> None:
     w, t = world, world["tenant"]
@@ -121,8 +154,11 @@ def test_voice_call_promise_link_transcript_and_status(app_engine: Engine, owner
 
     # ---- the Voicebot stream: disclosure first, a spoken promise, a link on WhatsApp, an encrypted transcript
     app = create_app(Services(engine=app_engine, owner_engine=owner_engine, extra={
-        "voice_speech": StubSpeech(["haan bhai, kal pay kar dunga"]), "billing_gateway": w["gw"]}))
+        "voice_speech": StubSpeech(["haan bhai, kal pay kar dunga, link bhejo"]), "billing_gateway": w["gw"]}))
     client = TestClient(app)
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(f"/voice/exotel?token={token}") as ws:
+        ws.send_json({"event": "start", "start": {"stream_sid": "s0", "call_sid": "unrelated"}})
+        ws.receive_text()
     with pytest.raises(WebSocketDisconnect), client.websocket_connect("/voice/exotel?token=" + token[:-4] + "0000") \
             as ws:
         ws.send_text(json.dumps({"event": "start", "start": {"stream_sid": "s0", "call_sid": w["fake"].sid(1)}}))
@@ -166,3 +202,128 @@ def test_voice_call_promise_link_transcript_and_status(app_engine: Engine, owner
         st = c.execute(text("SELECT status, duration_s FROM comms.calls WHERE call_id=:c"),
                        {"c": placed.output["call_id"]}).one()
     assert tuple(st) == ("completed", 42)
+
+
+@pytest.mark.parametrize("intent", ["already_paid", "dispute", "wrong_person", "hardship", "contact_review", "opt_out"])
+def test_new_voice_outcomes_reach_a_person_or_stop_the_calls(app_engine: Engine, world: dict[str, Any],
+                                                            intent: str) -> None:
+    """Voice AI v2 (ADR-0032): 'I already paid' and 'this charge is wrong' open a case a person checks (never a
+    second charge, never another automated push); 'wrong number' stops voice contact on that number."""
+    t, now = world["tenant"], datetime.now(UTC)
+    call_id = calls.create(app_engine, t, world["customer"], world["debit"], "hi", now)
+    ctx = calls.context(app_engine, calls.token_for(t, call_id))
+    assert ctx["amount_text"] == "₹1,200.00" and ctx["due_text"]
+    turns = [{"role": "agent", "text": "…"}, {"role": "caller", "text": "…", "intent": intent}]
+    calls.finish(app_engine, ctx, turns, intent, now)
+    assert calls.finish(app_engine, ctx, turns, intent, now)["duplicate"]
+    with pytest.raises(calls.CallTokenError):
+        calls.context(app_engine, calls.token_for(t, call_id))
+    refused = world["gw"].call(tenant_id=t, agent_id="billing_agent", tool_name="billing.send_payment_request",
+                               args={"debit_id": world["debit"], "occasion": "promise"})
+    assert refused.status == "denied" and not world["sink"].messages
+    with tenant_tx(t, app_engine) as c:
+        outcome = c.execute(text("SELECT outcome FROM comms.calls WHERE call_id=:c"), {"c": call_id}).scalar_one()
+        case = c.execute(text("SELECT status, summary FROM ops.cases WHERE customer_id=:c AND kind='collections'"),
+                         {"c": world["customer"]}).one_or_none()
+        consents = c.execute(text("SELECT consents FROM billing.customers WHERE customer_id=:c"),
+                             {"c": world["customer"]}).scalar_one()
+    assert outcome == intent
+    if intent == "wrong_person":
+        assert case is None and {"voice", "sms", "whatsapp"} <= set(consents["opted_out"])
+        assert consents["wrong_number"]
+    else:
+        assert case is not None and case.status == ("open" if intent == "already_paid" else "escalated")
+        assert case.summary["contact_hold"]
+        assert case.summary["call_id"] == call_id
+        if intent == "opt_out":
+            assert "voice" in consents["opted_out"]
+
+
+def test_review_one_hold_does_not_override_second_case_or_change_debit(app_engine: Engine,
+                                                                       world: dict[str, Any]) -> None:
+    t, now = world["tenant"], datetime.now(UTC)
+    client = TestClient(create_app(Services(engine=app_engine)))
+
+    def headers(role: str) -> dict[str, str]:
+        pid = create_principal(app_engine, t, "reviewer", "user", [role])
+        return {"Authorization": "Bearer " + issue_api_key(app_engine, t, pid).plaintext}
+
+    for intent in ("hardship", "dispute"):
+        cid = calls.create(app_engine, t, world["customer"], world["debit"], "en", now)
+        calls.finish(app_engine, calls.context(app_engine, calls.token_for(t, cid)), [], intent, now)
+    auth = headers("finance_approver")
+    cases = client.get("/v1/cases", headers=auth).json()["items"]
+    assert len(cases) == 2
+    path = f"/v1/cases/{cases[0]['case_id']}/release-contact-hold"
+    body = {"evidence_ref": "review-1"}
+    assert client.post(path, json=body, headers=headers("viewer")).status_code == 403
+    assert client.post(path, json=body, headers=auth).status_code == 200
+    assert client.post(path, json=body, headers=auth).status_code == 409
+    request = world["gw"].call(tenant_id=t, agent_id="billing_agent", tool_name="billing.send_payment_request",
+                               args={"debit_id": world["debit"], "occasion": "promise"})
+    assert request.status == "denied" and not world["sink"].messages
+    with tenant_tx(t, app_engine) as c:
+        assert c.execute(text("SELECT status FROM billing.debits WHERE debit_id=:d"),
+                         {"d": world["debit"]}).scalar_one() == "failed"
+
+
+def test_voice_payment_claims_queue(app_engine, world):
+    tenant, customer, debit = world["tenant"], world["customer"], world["debit"]
+    client = TestClient(create_app(Services(engine=app_engine)))
+    path = "/v1/finance/voice-payment-claims"
+
+    def auth(tid, role):
+        principal = create_principal(app_engine, tid, "test", "user", [role])
+        return {"Authorization": "Bearer " + issue_api_key(app_engine, tid, principal).plaintext}
+
+    other = new_id("ten")
+    with tenant_tx(other, app_engine) as c:
+        create_tenant(c, other, "Separate tenant", {"synthetic": True})
+    now = datetime.now(UTC)
+    for intent in ("already_paid", "dispute", "already_paid"):
+        cid = calls.create(app_engine, tenant, customer, debit, "en", now)
+        ctx = calls.context(app_engine, calls.token_for(tenant, cid))
+        calls.finish(app_engine, ctx, [], intent, now)
+    assert client.get(path, headers=auth(tenant, "viewer")).status_code == 403
+    assert client.get(path, headers=auth(other, "finance_approver")).json()["items"] == []
+    headers = auth(tenant, "finance_approver")
+
+    def page(offset=0):
+        result = client.get(path, headers=headers, params={"limit": 1, "offset": offset})
+        assert result.status_code == 200
+        assert result.json()["next_offset"] == (None if offset else 1)
+        return result.json()["items"][0]
+
+    assert page()["next_action"] == "locate_payment"
+    assert page(1)["case_id"] != page()["case_id"]
+    pid = new_id("pay")
+    with tenant_tx(tenant, app_engine) as c:
+        c.execute(text("UPDATE billing.debits SET provider_payment_id='ref' WHERE debit_id=:d"), {"d": debit})
+        c.execute(text("INSERT INTO billing.payments (tenant_id,payment_id,provider,provider_payment_id,"
+                       "debit_id,customer_id,amount_minor,status) VALUES (:t,:p,'mock','ref',:d,:c,120000,'captured')"),
+                  {"t": tenant, "p": pid, "d": debit, "c": customer})
+    item = page()
+    assert item["next_action"] == "recheck_provider_capture" and item["payment_id"] == pid
+    assert item["contact_hold"] and "customer_id" not in item and "transcript" not in item
+    with tenant_tx(tenant, app_engine) as c:
+        c.execute(text("UPDATE billing.payments SET status='refunded' WHERE payment_id=:p"), {"p": pid})
+    assert page()["next_action"] == "review_payment_mismatch" and page()["payment_id"] is None
+    with tenant_tx(tenant, app_engine) as c:
+        c.execute(text("INSERT INTO billing.payments (tenant_id,payment_id,provider,provider_payment_id,"
+                       "debit_id,customer_id,amount_minor,status) VALUES (:t,:p,'mock','ref2',:d,:c,60000,'captured')"),
+                  {"t": tenant, "p": new_id("pay"), "d": debit, "c": customer})
+    assert page()["next_action"] == "review_multiple_payments" and page()["payment_id"] is None
+    assert not world["sink"].messages
+
+
+def test_a_browser_call_is_closed_by_its_stream_a_phone_call_by_exotel(app_engine: Engine,
+                                                                     world: dict[str, Any]) -> None:
+    t, now = world["tenant"], datetime.now(UTC)
+    browser = calls.create(app_engine, t, world["customer"], world["debit"], "en", now, provider="browser")
+    phone = calls.create(app_engine, t, world["customer"], world["debit"], "en", now)
+    for cid in (browser, phone):
+        calls.finish(app_engine, calls.context(app_engine, calls.token_for(t, cid)), [], None, now)
+    with tenant_tx(t, app_engine) as c:
+        rows = dict(c.execute(text("SELECT call_id, status FROM comms.calls WHERE call_id IN (:a, :b)"),
+                              {"a": browser, "b": phone}).all())
+    assert rows == {browser: "completed", phone: "requested"}        # Exotel's callback closes the phone call

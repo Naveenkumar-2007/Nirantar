@@ -24,13 +24,13 @@ export default async function RecoveryPage() {
   return (
     <>
       <PageHeader eyebrow="Operate" title="Recovery"
-        subtitle="Every rupee at risk, why it is stuck, and the next best action. Run a batch: preview every message and its compliance check, keep a random holdout, and get verified proof of what it recovered." />
+        subtitle="Inspect the queue, preview permitted actions and compare outcomes against a holdout group." />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat emphasis label="Money at risk" icon={<BadgeIndianRupee />} value={inr(atRisk)}
+        <Stat emphasis label="Queue exposure" icon={<BadgeIndianRupee />} value={inr(atRisk)}
           hint={`${q.items.length} items · failed, at-risk and mandate problems`} />
-        <Stat label="Expected recoverable" icon={<Target />} value={q.history.overall_recovery_rate === null ? "—" : inr(expected)}
-          hint={q.history.overall_recovery_rate === null ? "no settled recovery history yet"
+        <Stat label="Expected recoverable" icon={<Target />} value={q.history.overall_recovery_rate === null || !q.items.some(item=>item.expected_minor!==null) ? "—" : inr(expected)}
+          hint={q.history.overall_recovery_rate === null ? "no estimate available"
             : `from ${q.history.failed_debits} settled failures · ${pct(q.history.overall_recovery_rate)} overall`} />
         <Stat label="Stalled" icon={<Hourglass />} value={stalled} hint="no recent contact, broken promise or blocked" />
         <Stat label="Waiting for a person" icon={<ShieldAlert />} value={waiting} hint={<Link href="/approvals" className="underline">open approvals</Link>} />

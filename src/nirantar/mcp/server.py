@@ -97,7 +97,8 @@ def build_server(engine: Engine, *, base_url: str, consent_url: str, provider: A
                 if scope not in token.scopes:
                     raise ToolScopeError(f"this connection was not granted {scope}")
                 agent = f"mcp_client:{token.client_id}"
-                gw = ToolGateway(engine, EXTERNAL_TOOLS, {agent: frozenset(SCOPE_OF)}, services(tenant),
+                granted = frozenset(n for n, required in SCOPE_OF.items() if required in token.scopes)
+                gw = ToolGateway(engine, EXTERNAL_TOOLS, {agent: granted}, services(tenant),
                                  environment=environment)
                 args = {k: v for k, v in kwargs.items()}
                 r = await asyncio.to_thread(gw.call, tenant_id=tenant, agent_id=agent, tool_name=name, args=args,

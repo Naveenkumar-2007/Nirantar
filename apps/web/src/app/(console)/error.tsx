@@ -5,9 +5,9 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
     <div className="rounded-xl border border-border bg-card p-6">
       <h2 className="text-base font-semibold">Couldn&apos;t load this page</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        The Nirantar API returned an error. Check that the API is running and the dashboard&apos;s API key is valid.
+        The workspace couldn&apos;t load. Check your connection and business access. Before repeating a payment action, review its latest status.
       </p>
-      <pre className="mt-3 overflow-x-auto rounded bg-muted p-3 text-xs">{error.message}</pre>
+      {error.digest && <p className="mt-3 text-xs">Support reference {error.digest}</p>}
       <button onClick={reset} className="mt-4 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground">
         Try again
       </button>

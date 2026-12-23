@@ -19,7 +19,7 @@ function clean(ids: string[]): string[] | null {
 }
 
 function fail(e: unknown): { ok: false; message: string } {
-  return { ok: false, message: e instanceof Error ? e.message : "failed" };
+  return { ok: false, message: e instanceof Error ? "Request unconfirmed. Review recent batches before retrying." : "Request unavailable." };
 }
 
 /** Dry run on the server: the exact message per customer and the Compliance Guardian's decision. Sends nothing. */

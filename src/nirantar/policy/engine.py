@@ -24,7 +24,7 @@ import yaml
 
 from nirantar.core.canonical import sha256_hex
 
-ENGINE_VERSION = "policy-engine-1.0.0"
+ENGINE_VERSION = "policy-engine-1.0.1"
 POLICIES_FILE = Path(__file__).resolve().parents[3] / "docs" / "compliance" / "policies.yaml"
 INTERNAL_FILE = POLICIES_FILE.with_name("internal-policies.yaml")
 
@@ -104,6 +104,7 @@ class ActionRequest:
     purpose: str = "service"             # service | recovery | promotional | mandatory
     consents: dict[str, bool] = field(default_factory=dict)   # e.g. {"whatsapp": True, "promotional": False}
     opted_out_channels: frozenset[str] = frozenset()
+    contact_hold: bool = False
     contacts_last_7d: int = 0
     message_text: str | None = None
     contains_offer: bool = False
@@ -236,6 +237,10 @@ def evaluate(req: ActionRequest, cfg: TenantPolicyConfig | None = None) -> Decis
 
     if is_contact:
         channel = CHANNEL_OF[req.action_kind]
+        if req.consents.get("wrong_number") and channel in {"voice", "whatsapp", "sms"}:
+            hit("NIR-GOV-CONSENT-001", Outcome.DENY, "recipient reported a wrong number")
+        if req.contact_hold and not mandatory:
+            hit("NIR-GOV-CONSENT-001", Outcome.DENY, "customer contact paused pending case review")
         # consent / opt-out (DPDP notice & consent; e-mandate opt-out for debit communications)
         if channel in req.opted_out_channels and not mandatory:
             hit("NIR-GOV-CONSENT-001", Outcome.DENY, f"customer opted out of {channel}")
@@ -292,4 +297,7 @@ def evaluate(req: ActionRequest, cfg: TenantPolicyConfig | None = None) -> Decis
             hit("IN-RBI-EMANDATE-PREDEBIT-001", Outcome.DENY,
                 f"new debit needs a fresh pre-debit notice ≥{cfg.predebit_notice_hours}h ahead")
     outcome = max((h.outcome for h in hits), key=lambda o: _SEVERITY[o], default=Outcome.ALLOW)
-    return Decision(outcome, tuple(hits), policy_version(), retry_after if outcome == Outcome.DENY else None)
+    # Only a closed window by itself can be resolved by waiting for that window.
+    if len(hits) != 1 or outcome != Outcome.DENY:
+        retry_after = None
+    return Decision(outcome, tuple(hits), policy_version(), retry_after)

@@ -1,3 +1,4 @@
+import { returnPath } from "@/lib/return-path";
 import { NextResponse, type NextRequest } from "next/server";
 import { appUrl, client, config } from "@/lib/oidc";
 import { FLOW_COOKIE, REFRESH_COOKIE, SESSION_COOKIE, cookieOptions, seal, unseal, type Flow, type Session } from "@/lib/session";
@@ -25,10 +26,11 @@ export async function GET(request: NextRequest) {
     accessToken: tokens.access_token,
     expiresAt: Math.floor(Date.now() / 1000) + (tokens.expires_in ?? 300),
     sub: claims.sub,
+    issuer: claims.iss,
     name: typeof claims.name === "string" ? claims.name : undefined,
     email: typeof claims.email === "string" ? claims.email : undefined,
   };
-  const res = NextResponse.redirect(new URL(flow.returnTo || "/", appUrl()));
+  const res = NextResponse.redirect(new URL(returnPath(flow.returnTo), appUrl()));
   res.cookies.delete(FLOW_COOKIE);
   res.cookies.set(SESSION_COOKIE, await seal(session, MAX_AGE), cookieOptions(MAX_AGE));
   if (tokens.refresh_token) {

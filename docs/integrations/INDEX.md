@@ -1,5 +1,7 @@
 # Integrations Research Index
 
+See [20 December 2026 account checks and environment guide](acceptance-2026-12-20.md) for current adapter behaviour and unresolved provider acceptance work. The original research below is historical.
+
 Research date: **2026-09-28**. Official documentation only (secondary sources used only to locate official pages). Anything not confirmed on an official page is marked **UNVERIFIED** in the per-provider files. No application code was written.
 
 | Provider | File | Key facts verified | Key facts UNVERIFIED | Implementation risk |

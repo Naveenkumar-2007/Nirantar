@@ -42,7 +42,7 @@ from nirantar.workflows.checkout import CheckoutRecoveryWorkflow, checkout_workf
 from nirantar.workflows.checkout_activities import CheckoutActivities, CheckoutDeps
 from tests.replay.capture import capture
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+pytestmark = pytest.mark.integration
 QUEUE = "checkout-test"
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -64,6 +64,35 @@ def store(app_engine: Engine, owner_engine: Engine) -> Iterator[dict[str, Any]]:
     yield {"tenant": t, "mock": mock, "sink": sink, "app": app,
            "owner": {"Authorization": f"Bearer {keys['owner']}"},
            "store": {"Authorization": f"Bearer {keys['checkout_ingest']}"}}
+
+
+@pytest.mark.asyncio
+async def test_ingestion_rechecks_permission_in_one_transaction(app_engine: Engine, store: dict[str, Any]) -> None:
+    from sqlalchemy import event
+
+    from nirantar.security.keys import revoke_api_key
+
+    t = store["tenant"]
+    viewer = issue_api_key(app_engine, t, create_principal(app_engine, t, "Viewer", "user", ["viewer"]))
+    key = issue_api_key(app_engine, t, create_principal(app_engine, t, "Cart", "service", ["checkout_ingest"]))
+    headers = {"Authorization": f"Bearer {key.plaintext}"}
+    path = "/v1/checkout/events"
+    body = {"event_id": "start", "type": "initiated", "checkout_ref": "one", "amount_rupees": "49"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=store["app"]), base_url="http://t") as api:
+        assert (await api.post(path, json=body)).status_code == 401
+        denied = await api.post(path, json=body, headers={"Authorization": f"Bearer {viewer.plaintext}"})
+        assert denied.status_code == 403
+        begins: list[Any] = []
+        listener = begins.append
+        event.listen(app_engine, "begin", listener)
+        try:
+            result = await api.post(path, json=body, headers=headers)
+            assert result.status_code == 200 and result.json()["new"]
+            assert len(begins) == 1
+        finally:
+            event.remove(app_engine, "begin", listener)
+        revoke_api_key(app_engine, t, key.key_id)
+        assert (await api.post(path, json=body, headers=headers)).status_code == 401
 
 
 def _customer(ref: str, consents: dict[str, bool]) -> dict[str, Any]:
@@ -91,6 +120,7 @@ def _outbox(engine: Engine, tenant: str, seen: set[str]) -> list[EventEnvelope]:
     return out
 
 
+@pytest.mark.asyncio
 async def test_failed_upi_checkout_is_recovered_once_and_booked_once(app_engine: Engine,
                                                                      store: dict[str, Any]) -> None:
     from temporalio.testing import WorkflowEnvironment
@@ -265,3 +295,40 @@ def test_a_high_value_checkout_goes_to_a_person(app_engine: Engine, store: dict[
     with tenant_tx(t, app_engine) as c:
         case = c.execute(text("SELECT kind, status, summary FROM ops.cases WHERE subject_id=:s"), {"s": s}).one()
     assert (case.kind, case.status) == ("checkout", "escalated") and case.summary["checkout"] == "ORD-HV-1"
+
+
+@pytest.mark.asyncio
+async def test_no_message_after_the_checkout_expired(app_engine: Engine, store: dict[str, Any]) -> None:
+    """The worker was down past the 72-hour expiry: the held nudge is recorded as skipped and the checkout expires —
+    a customer is never reminded about a cart that no longer exists."""
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    m, t = store, store["tenant"]
+    old = datetime.now(UTC) - timedelta(hours=73)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=m["app"]), base_url="http://t") as api:
+        r = await api.post("/v1/checkout/events", headers=m["store"], json={
+            "event_id": "late-1", "type": "initiated", "checkout_ref": "ORD-LATE", "amount_rupees": "1800",
+            "customer": _customer("C-90", {"whatsapp": True, "promotional": True}), "at": old.isoformat()})
+        assert r.status_code == 200, r.text
+        session = r.json()["session_id"]
+        r = await api.post("/v1/checkout/events", headers=m["store"], json={
+            "event_id": "late-2", "type": "payment_failed", "failure_code": "bank_technical_error",
+            "checkout_ref": "ORD-LATE", "at": old.isoformat()})
+        assert r.status_code == 200, r.text
+
+    env = await WorkflowEnvironment.start_time_skipping()
+    try:
+        acts = CheckoutActivities(CheckoutDeps(app_engine, m["mock"], m["sink"]))
+        async with Worker(env.client, task_queue=QUEUE, workflows=[CheckoutRecoveryWorkflow],
+                          activities=acts.all(), activity_executor=ThreadPoolExecutor(4)):
+            bridge = EventBridge(app_engine, env.client, m["mock"], task_queue=QUEUE)
+            for ev in _outbox(app_engine, t, set()):
+                await bridge.handle(ev)
+            h = env.client.get_workflow_handle(checkout_workflow_id(t, session))
+            out = await h.result()
+    finally:
+        await env.shutdown()
+    assert out["outcome"] == "expired"
+    assert [s["result"]["status"] for s in out["trace"] if s["step"] == "nudge"] == ["skipped"]
+    assert not [tp for tp in m["sink"].templates if tp and tp.key.startswith("whatsapp.checkout")]

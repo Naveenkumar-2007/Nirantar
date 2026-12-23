@@ -1,0 +1,72 @@
+{
+  "timestamp": "2026-12-22T12:07:45.587219+00:00",
+  "scope": "Razorpay test mode, GET only. No settlement attribution or bank verification.",
+  "exceptions": [
+    {
+      "tenant": "c67673025595",
+      "status": "UNRESOLVED",
+      "months": {
+        "10": {
+          "entries": 0,
+          "related": 0,
+          "with_reference": 0
+        },
+        "11": {
+          "entries": 0,
+          "related": 0,
+          "with_reference": 0
+        },
+        "12": {
+          "entries": 0,
+          "related": 0,
+          "with_reference": 0
+        }
+      },
+      "local_payment": "0ff66e9f1323",
+      "provider_payment": "510a1aac30aa",
+      "amount_minor": 100,
+      "currency": "INR",
+      "capture_verified": true,
+      "order": "395b185c734e",
+      "refund_minor": 0,
+      "settlement_listing": {
+        "from": 1790812800,
+        "to": 1797941291,
+        "records": 0
+      }
+    },
+    {
+      "tenant": "945872946364",
+      "status": "UNRESOLVED",
+      "months": {
+        "10": {
+          "entries": 0,
+          "related": 0,
+          "with_reference": 0
+        },
+        "11": {
+          "entries": 0,
+          "related": 0,
+          "with_reference": 0
+        },
+        "12": {
+          "entries": 0,
+          "related": 0,
+          "with_reference": 0
+        }
+      },
+      "local_payment": "8718cc3be88c",
+      "provider_payment": "65dd2d453d63",
+      "amount_minor": 1000,
+      "currency": "INR",
+      "capture_verified": true,
+      "order": "c131786e28c0",
+      "refund_minor": 0,
+      "settlement_listing": {
+        "from": 1790812800,
+        "to": 1797941292,
+        "records": 0
+      }
+    }
+  ]
+}

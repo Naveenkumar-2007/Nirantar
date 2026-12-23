@@ -47,6 +47,7 @@ data = [
     "duckdb>=1.1",
     "pandera>=0.22",
     "pyiceberg[pyarrow,sql-postgres]>=0.9",
+    "python-calamine>=0.3",
 ]
 
 [dependency-groups]

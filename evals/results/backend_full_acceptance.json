@@ -1,0 +1,613 @@
+{
+  "scope": "Controlled fixtures only. No live providers, merchant revenue or uplift.",
+  "timestamp": "2026-12-21T18:49:34.118560+00:00",
+  "source_sha256": "d8e486b239dc1c5b4c31fad8fd6223d019cde5002d915335033a05a3329f7489",
+  "migration": "0043",
+  "revision": "fa1cc19e78c18225aeb03ba6452aaa38d34bb400",
+  "excluded_live_tests": [],
+  "passed": 720,
+  "skipped": 9,
+  "failed": 0,
+  "errors": 0,
+  "unexpected_skips": 0,
+  "suites": {
+    "tests/e2e/test_a2a_server.py": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_acceptance_999.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_always_on_services.py": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_business_loop.py": {
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_checkout_recovery.py": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_mandate_health.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_mandate_retry.py": {
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_mcp_server.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_payment_health.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_provider_retries.py": {
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_receivables.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_recovery_batch.py": {
+      "passed": 8,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_revival_loop.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_voice_calls.py": {
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/e2e/test_whatsapp_channel.py": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/evals/test_agent_evals.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/evals/test_redteam.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_a2a.py": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_action_eval.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_api.py": {
+      "passed": 17,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_approvals.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_auth.py": {
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_bank_statement_api.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_bridge_replay.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_checkout_concurrency.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_churn_scoring.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_copilot.py": {
+      "passed": 21,
+      "skipped": 1,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_data_platform.py": {
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_dispute_defender.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_event_backbone.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_evidence.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_experiments.py": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_failure_history.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_kill_switch.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_lake_writers.py": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_llm_usage.py": {
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_mcp_gateway.py": {
+      "passed": 17,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_memory.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_oidc_identity.py": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_onboarding.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_presenter_session.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_probes.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_rag.py": {
+      "passed": 10,
+      "skipped": 1,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_rollout_evidence.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_serving.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_setu_control.py": {
+      "passed": 18,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_setu_retention.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_sms_channel.py": {
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_sql_stores.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_tenant_config.py": {
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_watchdog.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/integration/test_webhook_pipeline.py": {
+      "passed": 21,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_clv_sbg.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_label_cutoffs.py": {
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_models.py": {
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_public_cart.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_public_research.py": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_recovery_curve.py": {
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_recursim_and_features.py": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/ml/test_tenant_ml_lifecycle.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/replay/test_workflow_replay.py": {
+      "passed": 16,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/sandbox/test_razorpay_sandbox.py": {
+      "passed": 0,
+      "skipped": 4,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/security/test_red_team.py": {
+      "passed": 49,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/soak/test_services_soak.py": {
+      "passed": 0,
+      "skipped": 1,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/tenancy/test_rls_isolation.py": {
+      "passed": 19,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/tenancy/test_settlement_snapshots.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_agents.py": {
+      "passed": 7,
+      "skipped": 1,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_amount_guard.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_backend_report.py": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_bank_matching.py": {
+      "passed": 15,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_contact_arbiter.py": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_contact_exposure.py": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_data_platform_logic.py": {
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_dataset_registry.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_demo_mode.py": {
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_export_audit.py": {
+      "passed": 22,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_financial_proof.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_foundation.py": {
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_ledger.py": {
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_lifecycle_and_offers.py": {
+      "passed": 8,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_llm_gateway.py": {
+      "passed": 8,
+      "skipped": 1,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_load_acceptance.py": {
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_mandate_retry_planner.py": {
+      "passed": 11,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_money.py": {
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_payment_health_detector.py": {
+      "passed": 13,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_policy_engine.py": {
+      "passed": 21,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_promise_dates.py": {
+      "passed": 34,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_providers_contract.py": {
+      "passed": 13,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_ratelimit.py": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_runtime_recovery.py": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_settings.py": {
+      "passed": 20,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_setu.py": {
+      "passed": 15,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_specialist_agents.py": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_verify_runtime.py": {
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_voice.py": {
+      "passed": 29,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_voice_ai.py": {
+      "passed": 27,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "tests/unit/test_watchdog_delivery.py": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    }
+  },
+  "batch": {
+    "currency": "INR",
+    "bank_confirmed_minor": null,
+    "dispatches": 28,
+    "treatment_customers": 32,
+    "treatment_recovered": 14,
+    "treatment_eligible_minor": 1596800,
+    "treatment_retained_minor": 698600,
+    "treatment_settled_minor": 0,
+    "holdout_customers": 8,
+    "holdout_recovered": 1,
+    "holdout_eligible_minor": 399200,
+    "holdout_retained_minor": 49900,
+    "holdout_settled_minor": 0
+  },
+  "status": "PARTIAL"
+}

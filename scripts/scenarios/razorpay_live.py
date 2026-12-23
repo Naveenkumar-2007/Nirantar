@@ -84,7 +84,7 @@ def setup() -> None:
                                                       "start_on": datetime.now(UTC).date().isoformat()}))
         st["subscription_id"], st["debit_id"] = r["subscription_id"], r["debits_created"][0]
         _save(st)
-    r = _ok(owner.post(f"/v1/debits/{st['debit_id']}/payment-request"))
+    r = _ok(owner.post(f"/v1/debits/{st['debit_id']}/payment-request", params={"send": "false"}))
     st["pay_url"] = r["url"]
     _save(st)
     print(f"plan {st['plan_id']} · customer {st['customer_id']} · debit {st['debit_id']} (₹10)")

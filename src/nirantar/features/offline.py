@@ -66,7 +66,7 @@ def build_training_set(lake: Lake, tenant_id: str, *, now: datetime, source: str
     columns = META + NUMERIC + CATEGORICAL
     if co.empty:
         return pd.DataFrame(columns=columns)
-    co = co[co.first_attempt_failed.notna()]
+    co = co[co.first_attempt_failed.notna() & co.first_attempt_at.notna() & (co.first_attempt_at <= now)]
     events = TenantEvents.from_cycles([to_cycle(r) for r in co.itertuples()])
     rows: list[dict[str, Any]] = []
     for entity, g in co.groupby("entity_id"):
@@ -82,8 +82,9 @@ def build_training_set(lake: Lake, tenant_id: str, *, now: datetime, source: str
                                      method=cyc.method, bank=cyc.bank, tenant=events)
             rows.append({"tenant_id": tenant_id, "cycle_id": r.cycle_id, "entity_id": str(entity), "as_of": as_of,
                          "due_at": due, "label": bool(r.first_attempt_failed), "feature_set": FEATURE_SET_ID,
-                         "source": source, **feats})
-    df = pd.DataFrame(rows, columns=columns).sort_values("as_of").reset_index(drop=True)
+                         "source": source, "label_known_at": cyc.first_attempt_at, **feats})
+    # In-memory split metadata only. Keep this out of the feature table and model inputs.
+    df = pd.DataFrame(rows, columns=[*columns, "label_known_at"]).sort_values("as_of").reset_index(drop=True)
     schema = pa.schema(
         [("tenant_id", pa.string()), ("cycle_id", pa.string()), ("entity_id", pa.string()),
          ("as_of", pa.timestamp("us", tz="UTC")), ("due_at", pa.timestamp("us", tz="UTC")), ("label", pa.bool_()),

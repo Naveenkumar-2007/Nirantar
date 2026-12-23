@@ -10,6 +10,8 @@ Note: Postgres full-text ranking is not BM25; it plays the same "exact term" rol
 from __future__ import annotations
 
 import json
+import os
+import re
 from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
@@ -25,18 +27,25 @@ from nirantar.rag.corpus import Document
 RRF_K = 60
 
 
+def _inference_threads() -> int:
+    threads = int(os.environ.get("NIRANTAR_RAG_THREADS", "2"))
+    if threads < 1:
+        raise ValueError("NIRANTAR_RAG_THREADS must be positive")
+    return min(threads, os.cpu_count() or 1)
+
+
 @lru_cache(maxsize=1)
 def _embedder() -> Any:
     from fastembed import TextEmbedding
 
-    return TextEmbedding(EMBED_MODEL)
+    return TextEmbedding(EMBED_MODEL, threads=_inference_threads())
 
 
 @lru_cache(maxsize=1)
 def _reranker() -> Any:
     from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-    return TextCrossEncoder(RERANK_MODEL)
+    return TextCrossEncoder(RERANK_MODEL, threads=_inference_threads())
 
 
 def embed(texts: list[str], query: bool = False) -> list[list[float]]:
@@ -99,6 +108,12 @@ class Hit:
 def retrieve(conn: Connection, query: str, *, k: int = 5, candidates: int = 30,
              document_types: list[str] | None = None, as_of: date | None = None, rerank: bool = False) -> list[Hit]:
     qv = _vec(embed([query], query=True)[0])
+    return _retrieve(conn, query, qv, k=k, candidates=candidates, document_types=document_types,
+                     as_of=as_of, rerank=rerank)
+
+
+def _retrieve(conn: Connection, query: str, qv: str, *, k: int, candidates: int = 30,
+              document_types: list[str] | None = None, as_of: date | None = None, rerank: bool = False) -> list[Hit]:
     filters, params = "", {"qv": qv, "q": query, "n": candidates}
     if document_types:
         filters += " AND d.document_type = ANY(:types)"
@@ -132,6 +147,43 @@ def retrieve(conn: Connection, query: str, *, k: int = 5, candidates: int = 30,
     ranked = sorted(order, key=lambda c: -scores[c])[:k]
     return [Hit(c, rows[c].doc_id, rows[c].title, rows[c].document_type, rows[c].section_path, rows[c].text,
                 rows[c].source_uri, rows[c].effective_date, scores[c], order.index(c) + 1) for c in ranked]
+
+
+RULES = ["regulation", "governance"]          # the law and our own binding policies
+CONTEXT = ["adr", "provider_doc"]             # how the product implements them; useful, never authoritative
+
+
+# Plain business words → the words the rules are written in. "Can we call at 9:30 pm?" shares no word with
+# "contact only 09:00-20:00"; the expansion is appended, never replaces what the owner asked (measured: evals/rag).
+_EXPANSIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b\d{1,2}(:\d\d)?\s*(am|pm)\b|\b(night|evening|morning|midnight|late|early|o'?clock|hours?)\b",
+                re.IGNORECASE), "contact window calling hours recovery hours time of day"),
+    (re.compile(r"\b(call|calls|calling|phone|ring|message|whatsapp|sms|remind|reminder|contact)\b", re.IGNORECASE),
+     "customer contact communication"),
+    (re.compile(r"\b(deduct|deducted|auto-?debit|auto-?pay|autopay|mandate)\b", re.IGNORECASE),
+     "debit e-mandate"),
+    (re.compile(r"\b(tell|inform|notify|warn)\b.*\b(before|advance|prior)\b", re.IGNORECASE), "pre-debit notification"),
+    (re.compile(r"\b(refund|money (go |goes |come )?back|reverse|reversal)\b", re.IGNORECASE),
+     "refund reversal turn around time"),
+)
+
+
+def expand_query(query: str) -> str:
+    extra = [words for rx, words in _EXPANSIONS if rx.search(query)]
+    return f"{query} {' '.join(extra)}" if extra else query
+
+
+def retrieve_compliance(conn: Connection, query: str, *, k: int = 5, rules: int = 4, rerank: bool = False) -> list[Hit]:
+    """For "may we / must we" questions: the binding rules first, then product context to explain how Nirantar
+    applies them. Long design documents otherwise outrank the one-paragraph regulation that actually answers."""
+    query = expand_query(query)
+    qv = _vec(embed([query], query=True)[0])
+    first = _retrieve(conn, query, qv, k=min(k, rules), document_types=RULES, rerank=rerank)
+    if len(first) >= k:
+        return first
+    seen = {h.chunk_id for h in first}
+    more = [h for h in _retrieve(conn, query, qv, k=k, document_types=CONTEXT, rerank=rerank) if h.chunk_id not in seen]
+    return [*first, *more][:k]
 
 
 def ingest_global(owner_engine: Engine, docs: list[Document]) -> dict[str, int]:

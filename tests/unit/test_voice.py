@@ -16,6 +16,91 @@ from nirantar.voice.turn import CallSession, intent_of, redact_secrets
 RATE = 8000
 
 
+@pytest.mark.parametrize("outage", [True, False])
+def test_failed_recognition_or_duplicate_finish_never_sends(outage):
+    from nirantar.voice.providers import VoiceUnavailable
+
+    def recognize(_):
+        if outage:
+            raise VoiceUnavailable("test outage")
+        return "send me a link"
+
+    outcomes = []
+
+    def finish(ctx, record, outcome):
+        outcomes.append(outcome)
+        return False  # another session already committed its result
+
+    app = build_app(lambda: StubSpeech(recognize), lambda *_: pytest.fail("duplicate action"),
+                    context_for=lambda _: {"language": "en", "merchant": "Test", "amount_text": ""},
+                    on_finish=finish)
+    with TestClient(app).websocket_connect("/voice/exotel") as ws:
+        ws.send_json({"event": "start", "start": {"stream_sid": "s", "call_sid": "c"}})
+        while ws.receive_json()["event"] != "mark":
+            pass
+        data = base64.b64encode(tone(500) + silence(800)).decode()
+        ws.send_json({"event": "media", "media": {"payload": data}})
+        while (msg := ws.receive())["type"] != "websocket.close":
+            pass
+        assert msg["code"] == (1011 if outage else 1000)
+    assert outcomes == ["contact_review" if outage else "link_requested"]
+
+
+@pytest.mark.parametrize("lang", ["hi", "te", "en"])
+def test_unverified_listener_never_hears_account_details(lang):
+    from nirantar.voice.providers import VoiceUnavailable
+
+    session = CallSession(lang, "Merchant", "98765", StubSpeech(["how much"]), strict_contact=True,
+                          plan="private_plan", due_text="private_date")
+    for message in (session.greeting()[0], session.turn(tone(300)).reply_text):
+        assert all(field not in message for field in ("98765", "private_plan", "private_date"))
+    session.scripts = {"greeting": "Your amount is {amount}"}
+    with pytest.raises(VoiceUnavailable):
+        session.greeting()
+
+
+@pytest.mark.parametrize("stop", ["never ring me again", "कॉल ना करें", "కాల్ చేయకు", "please call చెయ్యొద్దు"])
+def test_partial_stop_survives_contradictory_final(stop):
+    from nirantar.voice.realtime import read_turn
+
+    events = [{"event": "transcript.partial", "text": stop},
+              {"event": "transcript.final", "text": "call me later"}]
+    assert read_turn(events) == (stop, False)
+    assert intent_of(stop) == "opt_out"
+
+
+def test_interim_uncertainty_cannot_become_a_promise():
+    from nirantar.voice.realtime import read_turn
+
+    events = [{"event": "transcript.partial", "text": "please don't"},
+              {"event": "transcript.final", "text": "I will pay tomorrow"}]
+    assert read_turn(events)[1]
+    assert read_turn(events[:1])[1]
+    assert read_turn([{"event": "error"}])[1]
+    assert read_turn([{"event": "transcript.final", "text": ""}])[1]
+
+
+def test_sarvam_silence_and_private_errors():
+    import httpx
+
+    from nirantar.voice.providers import SarvamSpeech, VoiceUnavailable
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(429, text="private provider content")
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        speech = SarvamSpeech("test", client)
+        assert speech.stt(bytes(24000), RATE, "hi").text == "" and not requests
+        for operation in (lambda: speech.stt(tone(500), RATE, "hi"), lambda: speech.tts("test", "hi"),
+                          lambda: speech.transcribe_file(b"test", "audio/ogg"), lambda: speech.tts_file("test", "hi")):
+            with pytest.raises(VoiceUnavailable, match="HTTP 429") as error:
+                operation()
+            assert "private" not in str(error.value)
+
+
 def tone(ms: int, amp: int = 6000) -> bytes:
     n = RATE * ms // 1000
     return array.array("h", (int(amp * math.sin(2 * math.pi * 440 * i / RATE)) for i in range(n))).tobytes()
@@ -105,3 +190,64 @@ def test_exotel_stream_end_to_end_with_stub_speech() -> None:
     assert rec.turns[0]["role"] == "agent" and "రికార్డ్" in rec.turns[0]["text"]     # recording disclosure first
     assert rec.turns[1]["intent"] == "promise_to_pay"
     assert rec.barge_ins >= 1                              # we spoke straight over the greeting in this test
+
+
+def test_line_silence_never_cuts_the_greeting_off() -> None:
+    """A phone line streams audio all call long. Silence (or a breath) while the agent talks is not a barge-in —
+    found when every greeting was cut off two seconds in on the softphone."""
+    records: dict[str, CallRecord] = {}
+    app = build_app(lambda: StubSpeech([]), lambda ctx, action: None, records)
+    with TestClient(app).websocket_connect("/voice/exotel") as ws:
+        ws.send_text(json.dumps({"event": "start", "start": {
+            "stream_sid": "st_1", "call_sid": "call_q", "custom_parameters": {"language": "en"}}}))
+        while json.loads(ws.receive_text())["event"] != "mark":
+            pass
+        quiet = silence(1000)
+        for i in range(0, len(quiet), 3200):
+            ws.send_text(json.dumps({"event": "media", "media": {"payload": base64.b64encode(
+                quiet[i:i + 3200]).decode()}}))
+        ws.send_text(json.dumps({"event": "stop"}))
+    assert records["call_q"].barge_ins == 0
+
+
+@pytest.mark.parametrize("speech", [tone(450), tone(80) + silence(800), tone(500) + silence(700) + tone(400)],
+                         ids=["cut-off", "short", "second-utterance"])
+def test_interrupted_audio_blocks_action(speech):
+    outcomes = []
+    app = build_app(lambda: StubSpeech(["send link"]), lambda *_: pytest.fail("unsafe contact"),
+                    context_for=lambda _: {"language": "hi", "merchant": "Test", "amount_text": ""},
+                    on_finish=lambda _, record, outcome: outcomes.append(outcome))
+    with TestClient(app).websocket_connect("/voice/exotel") as ws:
+        ws.send_json({"event": "start", "start": {"stream_sid": "s", "call_sid": "c"}})
+        while ws.receive_json()["event"] != "mark":
+            pass
+        ws.send_json({"event": "media", "media": {"payload": base64.b64encode(speech).decode()}})
+        ws.send_json({"event": "stop"})
+        while ws.receive()["type"] != "websocket.close":
+            pass
+    assert outcomes == ["contact_review"]
+
+
+@pytest.mark.parametrize("words", ["मुझे कॉल", "నాకు కాల్", "please don’t", "call नहीं", "don't stop calling"])
+def test_unclear_contact_never_reaches_model(words):
+    session = CallSession("hi", "Test", "", StubSpeech([words]), strict_contact=True,
+                          understand=lambda *_: pytest.fail("ambiguous request routed to model"))
+    result = session.turn(tone(300))
+    assert result.intent == "contact_review" and result.action == "end_call"
+
+
+@pytest.mark.parametrize("prediction", ["callback_later", "promise_to_pay"])
+def test_model_alone_cannot_authorise_contact(prediction):
+    session = CallSession("en", "Test", "", StubSpeech(["uh maybe"]), strict_contact=True,
+                          understand=lambda *_: (prediction, "tomorrow", "model"))
+    result = session.turn(tone(300))
+    assert result.intent == "contact_review" and result.action == "end_call"
+    assert session.ended
+
+
+def test_contact_metrics_separate_recognition_from_hold():
+    from nirantar.evals.contact_safety import metrics
+
+    rows = [{"stop": a, "decision": b} for a, b in [(True, True), (True, False), (False, True), (False, False)]]
+    summary = metrics(rows, "decision")
+    assert summary["recall"] == summary["precision"] == summary["false_negative_rate"] == 0.5

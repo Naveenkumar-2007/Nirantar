@@ -1,4 +1,4 @@
-"""The production comms sink: WhatsApp Cloud API now, SMS (DLT) on hold.
+"""The production comms sink: WhatsApp Cloud API, and SMS over DLT (ADR-0036) when configured.
 
 send() decides HOW a message may go out:
   * the customer wrote to us in the last 24 h (WhatsApp service window) → free text (the gateway-checked text);
@@ -18,6 +18,7 @@ from typing import Any
 
 from sqlalchemy import Engine, text
 
+from nirantar.channels.sms import DltMismatch, ExotelSms, SmsError, check_dlt
 from nirantar.channels.whatsapp import WhatsAppCloud, WhatsAppError
 from nirantar.comms.sink import ChannelNotConnected, OutboundTemplate
 from nirantar.core import crypto
@@ -45,11 +46,14 @@ class ChannelSink:
     engine: Engine
     whatsapp: WhatsAppCloud | None = None
     speech: Any = None                     # SarvamSpeech for voice replies
+    sms: ExotelSms | None = None           # SMS over DLT; None until the business's DLT registration is configured
+    sms_status_url: str | None = None      # Exotel delivery-report callback base (…/webhooks/exotel-sms)
     sent: list[str] = field(default_factory=list)
 
     @property
     def channels(self) -> frozenset[str]:
-        return frozenset({"whatsapp"}) if self.whatsapp is not None else frozenset()
+        return frozenset({"whatsapp"} if self.whatsapp is not None else ()) | frozenset(
+            {"sms"} if self.sms is not None else ())
 
     # ---------------------------------------------------------------- helpers
     def _recipient(self, tenant_id: str, customer_id: str) -> tuple[str, str]:
@@ -98,8 +102,10 @@ class ChannelSink:
     # ---------------------------------------------------------------- CommsSink
     def send(self, channel: str, to_ref: str, text_: str, at: datetime, *, tenant_id: str | None = None,
              template: OutboundTemplate | None = None) -> str:
+        if channel == "sms":
+            return self._send_sms(to_ref, text_, at, tenant_id=tenant_id, template=template)
         if channel != "whatsapp":
-            raise ChannelNotConnected(f"{channel}: on hold (SMS needs DLT registration)")
+            raise ChannelNotConnected(f"{channel}: not a supported channel")
         if self.whatsapp is None:
             raise ChannelNotConnected("whatsapp: not configured for this deployment")
         if tenant_id is None:
@@ -123,6 +129,44 @@ class ChannelSink:
             raise ChannelNotConnected(str(exc)) from exc
         self._record(tenant_id, to_ref, ph, mid, kind, text_, ref, at)
         return mid
+
+    def _send_sms(self, to_ref: str, text_: str, at: datetime, *, tenant_id: str | None,
+                  template: OutboundTemplate | None) -> str:
+        """SMS only from a registered DLT template whose text the message matches exactly (else the operator would
+        drop it silently — for a mandatory pre-debit notice, failing loudly is the safe outcome)."""
+        if self.sms is None:
+            raise ChannelNotConnected("sms: not configured (needs DLT registration: SMS_SENDER_ID, DLT_ENTITY_ID)")
+        if tenant_id is None or template is None:
+            raise TemplateNotApproved("an SMS can only be sent from a registered DLT template")
+        with self.engine.connect() as c:
+            row = None
+            for lang in dict.fromkeys((template.language, "en")):
+                row = c.execute(text("SELECT dlt_template_id, registered_text, sms_type FROM config.sms_templates "
+                                     "WHERE template_key=:k AND language=:l AND active"),
+                                {"k": template.key, "l": lang}).one_or_none()
+                if row is not None:
+                    break
+        if row is None:
+            raise TemplateNotApproved(f"no registered DLT template for {template.key}")
+        try:
+            check_dlt(text_, row.registered_text)
+        except DltMismatch as exc:
+            raise TemplateNotApproved(str(exc)) from exc
+        digits, _ = self._recipient(tenant_id, to_ref)
+        callback = f"{self.sms_status_url}/{tenant_id}" if self.sms_status_url else None
+        try:
+            sent = self.sms.send(digits, text_, row.dlt_template_id, row.sms_type, callback)
+        except SmsError as exc:
+            raise ChannelNotConnected(str(exc)) from exc
+        with tenant_tx(tenant_id, self.engine) as c:
+            c.execute(text("INSERT INTO comms.messages (tenant_id, message_id, customer_id, channel, direction, kind, "
+                           "template_ref, status, body_sha256, body_enc, created_at, updated_at) VALUES (:t, :m, :c, "
+                           "'sms', 'outbound', 'template', :tr, :s, :h, :b, :n, :n) ON CONFLICT DO NOTHING"),
+                      {"t": tenant_id, "m": sent.sid, "c": to_ref, "tr": f"dlt:{row.dlt_template_id}",
+                       "s": sent.status, "h": hashlib.sha256(text_.encode()).hexdigest(),
+                       "b": crypto.encrypt(text_, tenant_id), "n": at})
+        self.sent.append(sent.sid)
+        return sent.sid
 
     def send_voice(self, tenant_id: str, customer_id: str, text_: str, language: str, at: datetime) -> str:
         """A spoken reply (Sarvam TTS) as a WhatsApp audio message. Only inside the service window."""

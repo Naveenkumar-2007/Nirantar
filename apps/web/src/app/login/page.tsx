@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { returnPath } from "@/lib/return-path";
 import { Wordmark } from "@/components/brand";
+
 
 const ERRORS: Record<string, string> = {
   expired: "That sign-in took too long. Please try again.",
@@ -9,16 +11,16 @@ const ERRORS: Record<string, string> = {
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ returnTo?: string; error?: string }> }) {
   const { returnTo, error } = await searchParams;
-  const rt = returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/";
+  const rt = returnPath(returnTo);
   const q = `returnTo=${encodeURIComponent(rt)}`;
   return (
-    <div className="grid min-h-screen place-items-center px-4">
+    <div className="grid min-h-screen place-items-center bg-[radial-gradient(ellipse_at_top_right,#164b9b,#071629_62%)] px-4 py-10 text-[#f5faff] ">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
-          <Link href="/welcome" className="inline-flex"><Wordmark className="text-2xl" /></Link>
-          <p className="mt-1 text-sm text-muted-foreground">Keep recurring revenue flowing — and prove what worked.</p>
+          <Link href="/welcome" className="inline-flex"><Wordmark className="text-2xl text-white" /></Link>
+          <h1 className="mt-4 text-4xl" >Welcome back.</h1>
         </div>
-        <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
+        <div className="rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-xl">
           {error && ERRORS[error] && (
             <p role="alert" className="mb-4 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{ERRORS[error]}</p>
           )}

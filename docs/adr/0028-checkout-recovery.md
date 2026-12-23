@@ -60,3 +60,6 @@ rest of Nirantar: bounded actions, stopping rules, an audit trail, and money tha
   differ. High-value carts go to a person instead.
 - Migration `0032` adds `billing.checkout_sessions`, `ops.checkout_events`, `ops.checkout_chases` and
   `payment_requests.checkout_session_id`, all with RLS.
+- Nothing is sent once a checkout has expired (72 hours), including a nudge held back by the contact window or delayed
+  by downtime. The step is recorded as `skipped` and the checkout expires. Replay-safe behind the
+  `checkout-no-message-after-expiry` patch.

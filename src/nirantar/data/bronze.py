@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from typing import Any
 
 import pyarrow as pa
@@ -73,6 +74,8 @@ def _ts(v: Any) -> datetime | None:
 
 # ------------------------------------------------------------------ provider backfill
 def _windows(since: datetime, until: datetime, size: timedelta) -> Iterator[tuple[datetime, datetime]]:
+    if size <= timedelta(0):
+        raise ValueError("backfill windows must have positive duration")
     start = since
     while start < until:
         end = min(start + size, until)
@@ -87,8 +90,16 @@ def _done_windows(engine: Engine, tenant_id: str, provider: str, entity: str) ->
     return {(r.window_start, r.window_end) for r in rows}
 
 
-def _land(lake: Lake, tenant_id: str, provider: str, entity: str, records: list[dict[str, Any]], run_id: str,
+def _land(lake: Lake, tenant_id: str, provider: str, entity: str, records: Iterable[dict[str, Any]], run_id: str,
           now: datetime) -> int:
+    total = 0
+    for batch in batched(records, 2000):
+        total += _land_batch(lake, tenant_id, provider, entity, batch, run_id, now)
+    return total
+
+
+def _land_batch(lake: Lake, tenant_id: str, provider: str, entity: str, records: tuple[dict[str, Any], ...],
+                run_id: str, now: datetime) -> int:
     rows = []
     for rec in records:
         clean = json.dumps(redact(rec, tenant_id), sort_keys=True, default=str)
@@ -101,6 +112,8 @@ def _land(lake: Lake, tenant_id: str, provider: str, entity: str, records: list[
 def backfill(engine: Engine, lake: Lake, tenant_id: str, source: BackfillSource, *, since: datetime,
              until: datetime, run_id: str, now: datetime, window: timedelta = timedelta(days=7),
              settle: timedelta = timedelta(days=2)) -> BronzeResult:
+    if since >= until or settle < timedelta(0):
+        raise ValueError("invalid backfill range or settlement delay")
     detail: dict[str, Any] = {}
     total = 0
     denied: list[str] = []
@@ -120,7 +133,7 @@ def backfill(engine: Engine, lake: Lake, tenant_id: str, source: BackfillSource,
             if (ws, we) in done:
                 skipped += 1
                 continue
-            records = list(source.list(entity, ws, we))
+            records = source.list(entity, ws, we)
             n = _land(lake, tenant_id, source.provider, entity, records, run_id, now)
             fetched += n
             if we <= now - settle:            # only settled windows are never re-read
@@ -138,9 +151,8 @@ def backfill(engine: Engine, lake: Lake, tenant_id: str, source: BackfillSource,
     subs = lake.read(PROVIDER_TABLE, tenant_id, ("entity", "entity_id", "provider"))
     sub_ids = sorted(set(subs.loc[(subs.entity == "subscriptions") & (subs.provider == source.provider),
                                   "entity_id"])) if not subs.empty else []
-    inv = 0
-    for sid in sub_ids:
-        inv += _land(lake, tenant_id, source.provider, "invoices", list(source.invoices_for(sid)), run_id, now)
+    invoices = (invoice for sid in sub_ids for invoice in source.invoices_for(sid))
+    inv = _land(lake, tenant_id, source.provider, "invoices", invoices, run_id, now)
     detail["invoices"] = {"rows": inv, "subscriptions": len(sub_ids)}
     return BronzeResult("provider_backfill", total + inv, detail)
 

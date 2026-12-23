@@ -1,0 +1,318 @@
+{
+  "scope": "Isolated in-process checkout tests on local PostgreSQL. Synthetic merchants only. Database samples cover fixed pool run only.",
+  "runs": {
+    "load": {
+      "seconds": 120.125,
+      "concurrency": 16,
+      "operations": 8380,
+      "operations_per_second": 69.8,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 5063,
+        "p50_ms": 160,
+        "p95_ms": 267,
+        "p99_ms": 338
+      },
+      "ingest": {
+        "n": 3317,
+        "p50_ms": 314,
+        "p95_ms": 471,
+        "p99_ms": 559
+      },
+      "persisted": {
+        "carts": 3317,
+        "failed_once": 3317,
+        "events": 6634,
+        "outbox": 6634,
+        "complete_pairs": 3317,
+        "peak_connections": 10,
+        "pool_size": 5,
+        "max_overflow": 5
+      },
+      "pass": true,
+      "requests": 11697,
+      "throughput_rps": 97.4,
+      "source_sha256": "32415e8968b8fe741444dc17d2a540218ccc861d3c3964a5734b9ce99c9f6cc9",
+      "migration": "0042",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T17:46:50.813826+00:00",
+      "competitor": {
+        "seconds": 120.125,
+        "concurrency": 4,
+        "operations": 2101,
+        "operations_per_second": 17.5,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 1281,
+          "p50_ms": 159,
+          "p95_ms": 260,
+          "p99_ms": 318
+        },
+        "ingest": {
+          "n": 820,
+          "p50_ms": 318,
+          "p95_ms": 479,
+          "p99_ms": 589
+        },
+        "persisted": {
+          "carts": 820,
+          "failed_once": 820,
+          "events": 1640,
+          "outbox": 1640,
+          "complete_pairs": 820,
+          "peak_connections": 10,
+          "pool_size": 5,
+          "max_overflow": 5
+        },
+        "pass": true,
+        "requests": 2921,
+        "throughput_rps": 24.3
+      },
+      "primary_pass": true
+    },
+    "stress": {
+      "seconds": 120.26600000000326,
+      "concurrency": 16,
+      "operations": 4433,
+      "operations_per_second": 36.9,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 2679,
+        "p50_ms": 269,
+        "p95_ms": 619,
+        "p99_ms": 807
+      },
+      "ingest": {
+        "n": 1754,
+        "p50_ms": 528,
+        "p95_ms": 1176,
+        "p99_ms": 1387
+      },
+      "persisted": {
+        "carts": 1754,
+        "failed_once": 1754,
+        "events": 3508,
+        "outbox": 3508,
+        "complete_pairs": 1754,
+        "peak_connections": 10,
+        "pool_size": 5,
+        "max_overflow": 5
+      },
+      "pass": false,
+      "requests": 6187,
+      "throughput_rps": 51.4,
+      "source_sha256": "32415e8968b8fe741444dc17d2a540218ccc861d3c3964a5734b9ce99c9f6cc9",
+      "migration": "0042",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T17:50:13.458885+00:00",
+      "competitor": {
+        "seconds": 120.26600000000326,
+        "concurrency": 16,
+        "operations": 4404,
+        "operations_per_second": 36.6,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 2625,
+          "p50_ms": 269,
+          "p95_ms": 653,
+          "p99_ms": 855
+        },
+        "ingest": {
+          "n": 1779,
+          "p50_ms": 519,
+          "p95_ms": 1158,
+          "p99_ms": 1388
+        },
+        "persisted": {
+          "carts": 1779,
+          "failed_once": 1779,
+          "events": 3558,
+          "outbox": 3558,
+          "complete_pairs": 1779,
+          "peak_connections": 10,
+          "pool_size": 5,
+          "max_overflow": 5
+        },
+        "pass": false,
+        "requests": 6183,
+        "throughput_rps": 51.4
+      },
+      "primary_pass": false
+    },
+    "fixed": {
+      "seconds": 120.23399999999674,
+      "concurrency": 16,
+      "operations": 5635,
+      "operations_per_second": 46.9,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 3405,
+        "p50_ms": 229,
+        "p95_ms": 433,
+        "p99_ms": 578
+      },
+      "ingest": {
+        "n": 2230,
+        "p50_ms": 465,
+        "p95_ms": 768,
+        "p99_ms": 933
+      },
+      "persisted": {
+        "carts": 2230,
+        "failed_once": 2230,
+        "events": 4460,
+        "outbox": 4460,
+        "complete_pairs": 2230,
+        "peak_connections": 10,
+        "pool_size": 10,
+        "max_overflow": 0
+      },
+      "pass": true,
+      "requests": 7865,
+      "throughput_rps": 65.4,
+      "source_sha256": "32415e8968b8fe741444dc17d2a540218ccc861d3c3964a5734b9ce99c9f6cc9",
+      "migration": "0042",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T17:52:58.071655+00:00",
+      "competitor": {
+        "seconds": 120.23399999999674,
+        "concurrency": 16,
+        "operations": 5655,
+        "operations_per_second": 47.0,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 3386,
+          "p50_ms": 228,
+          "p95_ms": 436,
+          "p99_ms": 577
+        },
+        "ingest": {
+          "n": 2269,
+          "p50_ms": 461,
+          "p95_ms": 761,
+          "p99_ms": 935
+        },
+        "persisted": {
+          "carts": 2269,
+          "failed_once": 2269,
+          "events": 4538,
+          "outbox": 4538,
+          "complete_pairs": 2269,
+          "peak_connections": 10,
+          "pool_size": 10,
+          "max_overflow": 0
+        },
+        "pass": true,
+        "requests": 7924,
+        "throughput_rps": 65.9
+      },
+      "primary_pass": true
+    },
+    "fixed_repeat": {
+      "seconds": 120.39100000000326,
+      "concurrency": 16,
+      "operations": 4543,
+      "operations_per_second": 37.7,
+      "error_rate": 0.0,
+      "errors": {},
+      "read": {
+        "n": 2746,
+        "p50_ms": 272,
+        "p95_ms": 600,
+        "p99_ms": 778
+      },
+      "ingest": {
+        "n": 1797,
+        "p50_ms": 536,
+        "p95_ms": 1124,
+        "p99_ms": 1426
+      },
+      "persisted": {
+        "carts": 1797,
+        "failed_once": 1797,
+        "events": 3594,
+        "outbox": 3594,
+        "complete_pairs": 1797,
+        "peak_connections": 10,
+        "pool_size": 10,
+        "max_overflow": 0
+      },
+      "pass": false,
+      "requests": 6340,
+      "throughput_rps": 52.7,
+      "source_sha256": "32415e8968b8fe741444dc17d2a540218ccc861d3c3964a5734b9ce99c9f6cc9",
+      "migration": "0042",
+      "scope": "in-process synthetic checkout only",
+      "timestamp": "2026-12-21T17:55:20.014291+00:00",
+      "competitor": {
+        "seconds": 120.39100000000326,
+        "concurrency": 16,
+        "operations": 4532,
+        "operations_per_second": 37.6,
+        "error_rate": 0.0,
+        "errors": {},
+        "read": {
+          "n": 2694,
+          "p50_ms": 260,
+          "p95_ms": 619,
+          "p99_ms": 813
+        },
+        "ingest": {
+          "n": 1838,
+          "p50_ms": 530,
+          "p95_ms": 1108,
+          "p99_ms": 1417
+        },
+        "persisted": {
+          "carts": 1838,
+          "failed_once": 1838,
+          "events": 3676,
+          "outbox": 3676,
+          "complete_pairs": 1838,
+          "peak_connections": 10,
+          "pool_size": 10,
+          "max_overflow": 0
+        },
+        "pass": false,
+        "requests": 6370,
+        "throughput_rps": 52.9
+      },
+      "primary_pass": false
+    }
+  },
+  "fixed_pool_pg_activity": {
+    "samples": 60,
+    "observations": {
+      "idle in transaction/Client": 383,
+      "idle/Client": 189,
+      "active/IO": 8,
+      "active/LWLock": 3,
+      "active/none": 11,
+      "idle in transaction/none": 3,
+      "idle/none": 2,
+      "active/Client": 1
+    },
+    "distinct_sessions": 10
+  },
+  "restore": {
+    "ok": true,
+    "tables": 86,
+    "rows": 706323,
+    "tables_differing": {},
+    "restored_checks": {
+      "migration": "0042",
+      "unbalanced_ledger_entries": 0,
+      "webhook_digest_mismatches": 0,
+      "tenant_tables_without_rls": [],
+      "rows_visible_without_tenant": 0
+    },
+    "dump_seconds": 10.2,
+    "restore_seconds": 24.4
+  }
+}

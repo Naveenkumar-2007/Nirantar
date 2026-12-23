@@ -26,6 +26,7 @@ from pydantic import BaseModel, ValidationError
 
 from nirantar.core.canonical import sha256_hex
 from nirantar.core.errors import NirantarError
+from nirantar.llm import usage as metering
 from nirantar.payments.http import CircuitBreaker
 
 T = TypeVar("T", bound=BaseModel)
@@ -33,6 +34,10 @@ T = TypeVar("T", bound=BaseModel)
 
 class LLMUnavailable(NirantarError):
     pass
+
+
+class LLMBudgetExceeded(LLMUnavailable):
+    """The business's AI budget or rate is used up (ADR-0033): callers fall back exactly as when no model answers."""
 
 
 @dataclass(frozen=True)
@@ -57,8 +62,28 @@ class ChatProvider(Protocol):
                  json_mode: bool, timeout_s: float) -> tuple[str, dict[str, Any]]: ...
 
 
+MAX_RATE_LIMIT_WAIT_S = 10.0
+
+
+def _retry_after_s(resp: httpx.Response) -> float | None:
+    """Seconds the provider asks us to wait (Retry-After header, or Groq's "try again in 2.5s" message)."""
+    import re
+
+    h = resp.headers.get("retry-after")
+    if h:
+        try:
+            return float(h)
+        except ValueError:
+            pass
+    m = re.search(r"try again in (?:(\d+)m)?([\d.]+)(ms|s)", resp.text)
+    if not m:
+        return None
+    secs = float(m.group(2)) / (1000 if m.group(3) == "ms" else 1)
+    return secs + 60 * int(m.group(1) or 0)
+
+
 class OpenAICompatibleProvider:
-    """Groq (https://api.groq.com/openai/v1) and Sarvam (/v1/chat/completions) speak this shape."""
+    """OpenAI-compatible chat completions for Groq and Sarvam."""
 
     def __init__(self, name: str, base_url: str, api_key: str, auth_header: str = "Authorization",
                  auth_prefix: str = "Bearer ", client: httpx.Client | None = None) -> None:
@@ -76,11 +101,20 @@ class OpenAICompatibleProvider:
         if json_mode:
             body["response_format"] = {"type": "json_object"}
         resp = self._client.post(self._url, json=body, headers=self._headers, timeout=timeout_s)
-        if resp.status_code >= 400:
-            raise LLMUnavailable(f"{self.name} {resp.status_code}: {resp.text[:200]}")
-        data = resp.json()
-        choice = data["choices"][0]
-        content = choice["message"].get("content") or ""
+        wait = _retry_after_s(resp) if resp.status_code == 429 and timeout_s > 4 else None
+        if wait is not None and wait <= MAX_RATE_LIMIT_WAIT_S:   # a short provider rate limit: wait once, retry
+            time.sleep(wait)
+            resp = self._client.post(self._url, json=body, headers=self._headers, timeout=timeout_s)
+        if not resp.is_success:
+            raise LLMUnavailable(f"{self.name} HTTP {resp.status_code}")
+        try:
+            data = resp.json()
+            choice = data["choices"][0]
+            content = choice["message"].get("content") or ""
+            if not isinstance(content, str) or not isinstance(data.get("usage", {}), dict):
+                raise ValueError("invalid completion")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            raise LLMUnavailable(f"{self.name}: malformed completion") from None
         if not content.strip() and choice.get("finish_reason") == "length":
             raise LLMUnavailable(f"{self.name}/{model}: token budget exhausted before any answer (reasoning model?)")
         return content, data.get("usage", {})
@@ -156,17 +190,33 @@ class LLMGateway:
             providers["groq"] = OpenAICompatibleProvider("groq", "https://api.groq.com/openai/v1",
                                                          os.environ["GROQ_API_KEY"])
         if os.environ.get("SARVAM_API_KEY"):
-            providers["sarvam"] = OpenAICompatibleProvider("sarvam", "https://api.sarvam.ai/v1",
+            providers["sarvam"] = OpenAICompatibleProvider("sarvam", "https://api.sarvam.ai/v2",
                                                            os.environ["SARVAM_API_KEY"],
                                                            auth_header="api-subscription-key", auth_prefix="")
         return cls(providers)
 
     def _chain(self, tier: str) -> list[tuple[str, str]]:
-        return [(p, m) for p, m in self.routes.get(tier, []) if p in self.providers]
+        scope = metering.current()
+        allowed = {item.strip() for item in os.environ.get("NIRANTAR_LLM_TENANT_PROVIDERS", "").split(",")}
+        routes = []
+        for name, model in self.routes.get(tier, []):
+            if tier == "voice" and name != "sarvam":
+                continue
+            provider = self.providers.get(name)
+            if provider is None:
+                continue
+            if isinstance(provider, OpenAICompatibleProvider):
+                if scope is not None and f"{scope.tenant_id}/{name}" not in allowed:
+                    continue
+                if scope is None and os.environ.get("NIRANTAR_ENV") == "production":
+                    continue
+            routes.append((name, model))
+        return routes
 
     def complete_json(self, *, tier: str, task: str, system: str, user: str, schema: type[T],
                       untrusted: dict[str, str] | None = None, max_tokens: int = 800,
                       temperature: float = 0.0) -> tuple[T, LLMCallRecord]:
+
         fenced, guard = guard_untrusted(untrusted or {})
         self.last_guard = guard
         blocks = [user, *fenced]
@@ -177,43 +227,49 @@ class LLMGateway:
             {"role": "user", "content": "\n\n".join(blocks)},
         ]
         errors: list[str] = []
-        for provider_name, model in self._chain(tier):
+        chain = self._chain(tier)
+        for provider_name, model in (chain[:1] if tier == "voice" else chain):
             breaker = self.breakers.setdefault(provider_name, CircuitBreaker(failure_threshold=3, reset_after_s=60))
             if not breaker.allow():
                 errors.append(f"{provider_name}: circuit open")
                 continue
             attempt_messages = list(messages)
-            for _attempt in range(2):
+            for _attempt in range(1 if tier == "voice" else 2):
+                metering.check()  # Each retry and provider fallback consumes a separate metered call.
                 t0 = time.perf_counter()
                 try:
                     text, usage = self.providers[provider_name].complete(
                         model, attempt_messages, max_tokens=max_tokens, temperature=temperature, json_mode=True,
-                        timeout_s=self.timeout_s)
+                        timeout_s=min(4.0, self.timeout_s) if tier == "voice" else self.timeout_s)
                 except (LLMUnavailable, httpx.HTTPError) as exc:
                     breaker.failure()
-                    self._record(provider_name, model, task, t0, False, messages, None, {}, str(exc))
-                    errors.append(f"{provider_name}/{model}: {exc}")
+                    self._record(provider_name, model, task, t0, False, attempt_messages, None, {},
+                                 type(exc).__name__, guard)
+                    errors.append(f"{provider_name}/{model}: {type(exc).__name__}")
                     break
                 try:
                     parsed = schema.model_validate_json(_extract_json(text))
-                except (ValidationError, ValueError) as exc:
-                    self._record(provider_name, model, task, t0, False, messages, text, usage, "schema_invalid")
-                    attempt_messages = [*messages, {"role": "assistant", "content": text[:2000]},
-                                        {"role": "user", "content": f"That did not match the schema: {str(exc)[:500]}."
-                                                                    " Reply again with only valid JSON."}]
+                except (ValidationError, ValueError):
+                    self._record(provider_name, model, task, t0, False, attempt_messages, text, usage,
+                                 "schema_invalid", guard)
+                    # Neither raw output nor validation diagnostics are trusted prompt content.
+                    attempt_messages = [messages[0], {"role": "user", "content": messages[1]["content"] +
+                                        "\nThe previous response was invalid. Return only JSON matching the schema."}]
                     errors.append(f"{provider_name}/{model}: schema invalid")
                     continue
                 breaker.success()
-                record = self._record(provider_name, model, task, t0, True, messages, text, usage, None)
+                record = self._record(provider_name, model, task, t0, True, attempt_messages, text, usage, None, guard)
                 return parsed, record
         raise LLMUnavailable(f"no provider produced a valid answer for {task}: {errors[-3:]}")
 
     def _record(self, provider: str, model: str, task: str, t0: float, ok: bool, messages: list[dict[str, str]],
-                output: str | None, usage: dict[str, Any], error: str | None) -> LLMCallRecord:
+                output: str | None, usage: dict[str, Any], error: str | None, guard: dict[str, Any]) -> LLMCallRecord:
         rec = LLMCallRecord(provider, model, task, int((time.perf_counter() - t0) * 1000), ok, sha256_hex(messages),
                             sha256_hex(output) if output is not None else None, usage.get("prompt_tokens"),
-                            usage.get("completion_tokens"), error, guard=dict(self.last_guard))
+                            usage.get("completion_tokens"), error, guard=dict(guard))
         self.records.append(rec)
+
+        metering.record(rec)                            # per-business log, tokens and cost (no-op outside llm_scope)
         return rec
 
 

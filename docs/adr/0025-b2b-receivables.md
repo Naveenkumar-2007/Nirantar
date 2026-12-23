@@ -71,3 +71,9 @@
    - An allowed action is marked `executing` before its handler runs; a concurrent caller gets `in_progress`.
    - A lease of 10 minutes frees an action left behind by a crashed worker.
    - This was found by two ladders sending the same statement at the same moment.
+5. **Catching up after downtime never sends a backlog.**
+   - When the worker comes back and a later ladder step is already due, the earlier unsent steps are recorded as
+     `skipped` ("superseded") instead of being sent back to back. Only the current step goes out.
+   - Replay-safe behind the `invoice-skip-superseded-step` patch.
+   - This was found when a restart would have sent a customer the reminder, the due notice and the overdue notice
+     within minutes.

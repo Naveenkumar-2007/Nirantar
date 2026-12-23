@@ -1,4 +1,4 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
@@ -12,33 +12,33 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.75rem;
+  --radius: 0.54rem;
 
-  --background: #f6f6f3;            /* page plane */
-  --foreground: #0b0b0b;            /* primary ink */
-  --card: #fdfdfc;                  /* surfaces + chart surface */
-  --card-foreground: #0b0b0b;
-  --popover: #fdfdfc;
-  --popover-foreground: #0b0b0b;
-  --primary: #0f766e;               /* Nirantar teal: white text 5.4:1 */
+  --background: #f4f7fb;            /* page plane */
+  --foreground: #101f36;            /* primary ink */
+  --card: #ffffff;                  /* surfaces + chart surface */
+  --card-foreground: #101f36;
+  --popover: #ffffff;
+  --popover-foreground: #101f36;
+  --primary: #164cd5;
   --primary-foreground: #ffffff;
-  --secondary: #efeeea;
+  --secondary: #eef2f8;
   --secondary-foreground: #1d1d1b;
-  --muted: #efeeea;
-  --muted-foreground: #5c5b57;      /* secondary ink, 6.4:1 on --card */
-  --accent: #e9e8e3;                /* hover wash */
-  --accent-foreground: #0b0b0b;
+  --muted: #eef2f8;
+  --muted-foreground: #4d5f77;      /* secondary ink, 6.4:1 on --card */
+  --accent: #e6eef9;                /* hover wash */
+  --accent-foreground: #101f36;
   --destructive: #b42323;
   --border: rgba(11, 11, 11, 0.1);
   --input: rgba(11, 11, 11, 0.16);
   --ring: #0f766e;
 
-  --sidebar: #fafaf8;
+  --sidebar: #edf3fa;
   --sidebar-foreground: #1d1d1b;
-  --sidebar-primary: #0f766e;
+  --sidebar-primary: #164cd5;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #ecebe6;
-  --sidebar-accent-foreground: #0b0b0b;
+  --sidebar-accent: #dfebf9;
+  --sidebar-accent-foreground: #101f36;
   --sidebar-border: rgba(11, 11, 11, 0.08);
   --sidebar-ring: #0f766e;
 
@@ -60,30 +60,30 @@
 }
 
 .dark {
-  --background: #0f0f0e;
+  --background: #081220;
   --foreground: #f4f4f2;
-  --card: #1a1a19;
+  --card: #101f33;
   --card-foreground: #f4f4f2;
-  --popover: #1f1f1e;
+  --popover: #12233b;
   --popover-foreground: #f4f4f2;
-  --primary: #2dd4bf;
+  --primary: #96beff;
   --primary-foreground: #04211d;
-  --secondary: #262624;
+  --secondary: #1c2d46;
   --secondary-foreground: #f4f4f2;
-  --muted: #262624;
+  --muted: #1c2d46;
   --muted-foreground: #b4b3ab;      /* 8.0:1 on --card */
-  --accent: #2a2a28;
+  --accent: #203653;
   --accent-foreground: #f4f4f2;
   --destructive: #ff8a8a;
   --border: rgba(255, 255, 255, 0.1);
   --input: rgba(255, 255, 255, 0.15);
   --ring: #2dd4bf;
 
-  --sidebar: #141413;
+  --sidebar: #0c1a2b;
   --sidebar-foreground: #e8e8e4;
-  --sidebar-primary: #2dd4bf;
+  --sidebar-primary: #96beff;
   --sidebar-primary-foreground: #04211d;
-  --sidebar-accent: #242422;
+  --sidebar-accent: #1b2e44;
   --sidebar-accent-foreground: #f4f4f2;
   --sidebar-border: rgba(255, 255, 255, 0.08);
   --sidebar-ring: #2dd4bf;

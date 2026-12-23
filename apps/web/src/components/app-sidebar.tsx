@@ -47,6 +47,7 @@ export const NAV: { label: string; items: NavItem[] }[] = [
     { href: "/assistant", label: "Policy assistant", icon: LifeBuoy },
   ] },
   { label: "Trust", items: [
+    { href: "/settlements", label: "Settlements", icon: BadgeCheck },
     { href: "/compliance", label: "Compliance", icon: ShieldCheck },
     { href: "/audit", label: "Audit trail", icon: ScrollText },
     { href: "/connect/mcp", label: "Connected AI apps", icon: PlugZap },
@@ -63,12 +64,13 @@ function initials(name?: string | null): string {
   return (name ?? "?").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("") || "?";
 }
 
-export function AppSidebar({ user, businesses, current, switchAction, demo = false }: {
+export function AppSidebar({ user, businesses, current, switchAction, demo = false, platform = false }: {
   user: { name?: string; email?: string } | null;
   businesses: Business[];
   current?: Business;
   switchAction: (formData: FormData) => Promise<void>;
   demo?: boolean;
+  platform?: boolean;
 }) {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
@@ -125,7 +127,7 @@ export function AppSidebar({ user, businesses, current, switchAction, demo = fal
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
-                {group.items.map((item) => (
+                {group.items.filter((item) => platform || item.href !== "/platform").map((item) => (
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={item.label}>
                       <Link href={item.href}><item.icon /><span>{item.label}</span></Link>

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 
 from nirantar.api.app import create_app
 from nirantar.api.deps import Services
@@ -51,6 +51,55 @@ def test_overview_reflects_the_real_pipeline(demo: dict[str, Any]) -> None:
     assert o["experiment"]["analysis"]["experiment_id"] == demo["experiment_id"]
 
 
+def test_dashboard_reads_release_connections_and_enforce_scope(demo: dict[str, Any], app_engine: Engine) -> None:
+    from nirantar.security.keys import create_principal, issue_api_key, revoke_api_key
+
+    tenant = demo["tenant_id"]
+    principal = create_principal(app_engine, tenant, "Checkout writer", "service", ["checkout_ingest"])
+    key = issue_api_key(app_engine, tenant, principal)
+    client = demo["client"]
+    counts = {"checkout": 0, "checkin": 0}
+
+    def checkout(*args: Any) -> None:
+        counts["checkout"] += 1
+
+    def checkin(*args: Any) -> None:
+        counts["checkin"] += 1
+
+    event.listen(app_engine, "checkout", checkout)
+    event.listen(app_engine, "checkin", checkin)
+    try:
+        for path in ("/v1/overview", "/v1/debits", "/v1/checkout-recovery", "/v1/ai/usage"):
+            assert client.get(path).status_code == 401
+            assert client.get(path, headers=h(key.plaintext)).status_code == 403
+            counts.update(checkout=0, checkin=0)
+            response = client.get(path, headers=h(demo["api_keys"]["viewer"]))
+            assert response.status_code == 200
+            # Authenticate and read in one tenant transaction, released before returning.
+            assert counts == {"checkout": 1, "checkin": 1}, path
+        for merchant in (demo, demo["other"], demo):
+            response = client.get("/v1/overview", headers=h(merchant["api_keys"]["viewer"]))
+            assert response.json()["debits"]["total"] == merchant["stats"]["debits"]
+    finally:
+        event.remove(app_engine, "checkin", checkin)
+        event.remove(app_engine, "checkout", checkout)
+        revoke_api_key(app_engine, tenant, key.key_id)
+
+
+def test_read_only_failure_report(demo: dict[str, Any]) -> None:
+    client = demo["client"]
+    url = "/v1/recovery/failure-report"
+    owner = h(demo["api_keys"]["owner"])
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=h(demo["api_keys"]["viewer"])).status_code == 403
+    assert client.get(url + "?days=366", headers=owner).status_code == 422
+    result = client.get(url, headers=owner).json()
+    assert result["source"] == "test_or_mixed"
+    assert result["totals"]["failures"] == demo["stats"]["failed"]
+    assert result["totals"]["evaluated"] + result["awaiting_window"] == result["totals"]["failures"]
+    assert result["bank_confirmed_minor"] is result["incremental_minor"] is result["settled_minor"] is None
+
+
 def test_debit_timeline_and_pagination(demo: dict[str, Any]) -> None:
     c: TestClient = demo["client"]
     key = h(demo["api_keys"]["owner"])
@@ -62,6 +111,10 @@ def test_debit_timeline_and_pagination(demo: dict[str, Any]) -> None:
     failed = c.get("/v1/debits?limit=100", headers=key).json()["items"]
     target = next(d for d in failed if d["attempt_count"] > 0)
     detail = c.get(f"/v1/debits/{target['debit_id']}", headers=key).json()
+    proof = detail["financial_evidence"]
+    assert proof["bank_confirmed_minor"] is None and proof["settled_minor"] is None
+    if target["status"] != "succeeded":
+        assert proof["state"] == "no_verified_capture" and proof["retained_minor"] is None
     kinds = {t["title"] for t in detail["timeline"]}
     assert "payment.failed" in kinds and any(k.startswith("conductor") for k in kinds)
     assert detail["labels"], "verified outcome labels are attached"
@@ -103,7 +156,7 @@ def test_settings_api_versioning_rbac_and_validation(demo: dict[str, Any]) -> No
     got = c.get("/v1/settings", headers=viewer).json()
     assert got["can_edit"] is False and set(got["namespaces"]) == {"channels", "strategy", "effects",
                                                                    "experiments", "policy", "retention", "operations",
-                                                                   "automation"}
+                                                                   "automation", "ai"}
     # the seeder ran learning.refresh; 25 customers is too little evidence, and the API says so honestly
     assert got["effective"]["sources"]["effects"] == "prior:insufficient_evidence"
     ch = got["namespaces"]["channels"]
@@ -206,6 +259,8 @@ def test_retention_overview_is_honest_for_a_small_tenant(demo: dict[str, Any]) -
 
 def test_dead_letter_replay_republishes_the_original_event(demo: dict[str, Any], app_engine: Engine) -> None:
     import json
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
 
     from sqlalchemy import text
 
@@ -225,8 +280,18 @@ def test_dead_letter_replay_republishes_the_original_event(demo: dict[str, Any],
     body = {"reason": "provider credentials fixed"}
     assert c.post(f"/v1/events/dead-letters/{ev.event_id}/replay", json=body,
                   headers=h(demo["api_keys"]["viewer"])).status_code == 403
-    r = c.post(f"/v1/events/dead-letters/{ev.event_id}/replay", json=body, headers=h(demo["api_keys"]["owner"]))
-    assert r.status_code == 200
+    url = f"/v1/events/dead-letters/{ev.event_id}/replay"
+    owner = h(demo["api_keys"]["owner"])
+    assert c.post(url, json=body, headers=h(demo["other"]["api_keys"]["owner"])).status_code == 404
+    barrier = Barrier(2)
+
+    def replay() -> int:
+        barrier.wait(timeout=10)
+        return c.post(url, json=body, headers=owner).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(replay) for _ in range(2)]
+        assert sorted(job.result() for job in jobs) == [200, 404]
     assert c.post(f"/v1/events/dead-letters/{ev.event_id}/replay", json=body,
                   headers=h(demo["api_keys"]["owner"])).status_code == 404          # replayed once
     assert c.get("/v1/events/dead-letters", headers=h(demo["other"]["api_keys"]["owner"])).json()["items"] == []
@@ -234,7 +299,19 @@ def test_dead_letter_replay_republishes_the_original_event(demo: dict[str, Any],
         assert conn.execute(text("SELECT published_at FROM events.outbox WHERE event_id=:e"),
                             {"e": ev.event_id}).scalar_one() is None                  # the relay will re-deliver it
     audit = c.get("/v1/audit?limit=5", headers=h(demo["api_keys"]["owner"])).json()["items"]
-    assert any(a["action"] == "event.replayed" for a in audit)
+    assert sum(a["action"] == "event.replayed" for a in audit) == 1
+
+
+def test_rate_limited_response_keeps_request_trace(app_engine: Engine) -> None:
+    from nirantar.api.ratelimit import RateLimiter, Rule
+
+    limiter = RateLimiter(rules=(Rule("/version", 1),))
+    client = TestClient(create_app(Services(engine=app_engine, extra={"rate_limiter": limiter})))
+    client.get("/version")
+    response = client.get("/version", headers={"x-request-id": "check-limit"})
+    assert response.status_code == 429 and int(response.headers["retry-after"]) > 0
+    assert response.headers["x-request-id"] == "check-limit"
+    assert int(response.headers["x-response-ms"]) >= 0
 
 
 def test_customer_360_hides_contact_details_and_respects_tenancy(demo: dict[str, Any]) -> None:

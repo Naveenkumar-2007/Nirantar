@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -34,15 +35,27 @@ def load_gates(model: str) -> dict[str, Any]:
 def evaluate_gates(model: str, advanced: dict[str, float], baseline: dict[str, float]) -> tuple[bool, list[str]]:
     """Return (passed, reasons). Lower-is-better metrics: brier, ece, pehe, wape."""
     gates = load_gates(model)
+    if not gates:
+        return False, ["no promotion gates configured"]
     lower_better = {"brier", "ece", "pehe", "wape"}
     failures: list[str] = []
     for key, threshold in gates.items():
         if key == "must_beat_baseline_on":
+            if not isinstance(threshold, list) or not threshold:
+                failures.append("invalid baseline requirements")
+                continue
             for metric in threshold:
+                if not all(math.isfinite(values.get(metric, math.nan)) for values in (advanced, baseline)):
+                    failures.append(f"{metric}: missing or non-finite comparison")
+                    continue
                 a, b = advanced[metric], baseline[metric]
                 worse = a > b if metric in lower_better else a < b
                 if worse:
                     failures.append(f"{metric}: advanced {a:.4f} does not beat baseline {b:.4f}")
+        elif not key.startswith(("min_", "max_")):
+            failures.append(f"unknown promotion gate {key}")
+        elif not math.isfinite(advanced.get(key[4:], math.nan)) or not math.isfinite(threshold):
+            failures.append(f"{key[4:]}: missing or non-finite metric or threshold")
         elif key.startswith("min_"):
             metric = key[4:]
             if advanced.get(metric, float("-inf")) < threshold:

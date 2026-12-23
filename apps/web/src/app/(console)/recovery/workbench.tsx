@@ -35,7 +35,7 @@ const STATE: Record<string, { label: string; tone: "good" | "bad" | "warn" | "in
   mandate_problem: { label: "mandate problem", tone: "bad" },
 };
 const rupees = (minor: number) =>
-  `₹${(minor / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  `₹${(minor / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 export function Workbench({ items }: { items: QueueItem[] }) {
   const router = useRouter();
@@ -48,7 +48,8 @@ export function Workbench({ items }: { items: QueueItem[] }) {
   const [previewing, startPreview] = useTransition();
   const [launching, startLaunch] = useTransition();
 
-  const shown = useMemo(() => items.filter((x) => tab === "all" || x.kind === tab), [items, tab]);
+  const [query,setQuery]=useState("");
+const shown=useMemo(()=>items.filter(x=>(tab==="all"||x.kind===tab)&&[x.display_name,x.case_id,x.subject_id,x.customer_id,x.reason,x.item_id,x.state].some(v=>v?.toLowerCase().includes(query.trim().toLowerCase()))),[items,tab,query]);
   const actionable = shown.filter((x) => x.action);
   const sel = items.filter((x) => picked.has(x.item_id));
   const selAmount = sel.reduce((s, x) => s + x.amount_minor, 0);
@@ -58,12 +59,14 @@ export function Workbench({ items }: { items: QueueItem[] }) {
 
   const preview = () => startPreview(async () => {
     const r = await planBatch([...picked]);
-    if (r.ok) setPlan(r.data); else toast.error(r.message);
+    if(!r.ok){toast.error(r.message);return}
+if(r.data.items.length!==picked.size||new Set(r.data.items.map(x=>x.item_id)).size!==picked.size||r.data.items.some(x=>!picked.has(x.item_id))){toast.error("The queue changed. Refresh and preview again.");return}
+setPlan(r.data);
   });
   const launch = () => startLaunch(async () => {
-    const r = await launchBatch({ itemIds: [...picked], name, holdoutPct: holdout, windowDays });
+    const r = await launchBatch({ itemIds: plan?.items.map(item=>item.item_id) ?? [], name, holdoutPct: holdout, windowDays });
     if (!r.ok) { toast.error(r.message); return; }
-    toast.success("Batch launched — the workflow is sending now");
+    toast.success("Batch submitted — check the batch for execution status");
     router.push(`/recovery/batches/${r.data.batch_id}`);
   });
 
@@ -77,7 +80,11 @@ export function Workbench({ items }: { items: QueueItem[] }) {
           <Button variant="outline" size="sm" onClick={() => pickWhere((x) => ["stalled", "promise_broken"].includes(x.state))}>Select stalled</Button>
           <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())} disabled={picked.size === 0}>Clear</Button>
         </div>}>
-      <Tabs value={tab} onValueChange={setTab} className="mb-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+<Input type="search" className="max-w-sm" aria-label="Search loaded recovery queue" placeholder="Customer, case ID or failure reason" disabled={previewing||launching} value={query} onChange={e=>{setQuery(e.target.value);setPicked(new Set())}}/>
+<span className="text-xs text-muted-foreground" role="status">{shown.length} of {items.length} loaded items. Filtering clears selection.</span>
+</div>
+<Tabs value={tab} onValueChange={v=>{setTab(v);setPicked(new Set())}} className="mb-3">
         <TabsList>
           {(["all", "failed_debit", "at_risk_debit", "mandate"] as const).map((k) => (
             <TabsTrigger key={k} value={k}>{k === "all" ? "All" : KIND[k]} <span className="ml-1 tabular-nums text-muted-foreground">{counts[k]}</span></TabsTrigger>

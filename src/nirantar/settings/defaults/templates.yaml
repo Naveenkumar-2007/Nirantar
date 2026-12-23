@@ -2,7 +2,7 @@
 # A tenant starts with these; it can propose its own versions, which go live only after a second person
 # approves them (maker-checker) and they pass the compliance checks in nirantar.settings.templates.
 # Placeholders: facts are injected by code (amount from Money formatting, link from the payment-link tool).
-version: "2026-10-08.1"
+version: "2026-10-27.1"
 
 specs:
   whatsapp.recovery:
@@ -99,14 +99,22 @@ specs:
     allowed: [name, plan, date]
   voice.greeting:
     channel: voice
-    required: [merchant, amount]
-    allowed: [merchant, amount]
+    required: [merchant]
+    allowed: [merchant]
   voice.promise_to_pay: {channel: voice, required: [], allowed: []}
   voice.hardship: {channel: voice, required: [], allowed: []}
   voice.opt_out: {channel: voice, required: [], allowed: []}
   voice.otp_guard: {channel: voice, required: [], allowed: []}
   voice.reprompt: {channel: voice, required: [], allowed: []}
   voice.goodbye: {channel: voice, required: [], allowed: []}
+  voice.already_paid: {channel: voice, required: [], allowed: []}
+  voice.dispute: {channel: voice, required: [], allowed: []}
+  voice.explain:
+    channel: voice
+    required: [merchant]
+    allowed: [merchant]
+  voice.callback_later: {channel: voice, required: [], allowed: []}
+  voice.wrong_person: {channel: voice, required: [], allowed: []}
 
 templates:
   whatsapp.recovery:
@@ -206,17 +214,17 @@ templates:
     hi: "सूचना: आपके {plan} के लिए {date} को {amount} डेबिट होंगे। मैंडेट प्रबंधित करने के लिए STOP लिखें।"
     te: "గమనిక: మీ {plan} కోసం {date} న {amount} డెబిట్ అవుతుంది. మాండేట్ నిర్వహించడానికి STOP అని పంపండి."
   voice.greeting:
-    en: "Hello, this is an automated call from {merchant} about your subscription payment of {amount}. This call may be recorded. Would you like us to send a secure payment link?"
-    hi: "नमस्ते, यह {merchant} की ओर से आपके {amount} के सब्सक्रिप्शन भुगतान के बारे में एक स्वचालित कॉल है। यह कॉल रिकॉर्ड की जा सकती है। क्या हम आपको सुरक्षित भुगतान लिंक भेजें?"
-    te: "నమస్తే, ఇది {merchant} నుండి మీ {amount} సబ్‌స్క్రిప్షన్ చెల్లింపు గురించి ఆటోమేటెడ్ కాల్. ఈ కాల్ రికార్డ్ చేయబడవచ్చు. మీకు సురక్షితమైన చెల్లింపు లింక్ పంపమంటారా?"
+    en: "Hello, this is an automated call from {merchant}. This call may be recorded. You can ask us to stop calling at any time. Would you like a secure payment link on WhatsApp?"
+    hi: "नमस्ते, यह {merchant} की ओर से एक स्वचालित कॉल है। यह कॉल रिकॉर्ड की जा सकती है। आप कभी भी कॉल बंद करने को कह सकते हैं। क्या हम WhatsApp पर सुरक्षित भुगतान लिंक भेजें?"
+    te: "నమస్తే, ఇది {merchant} నుండి ఆటోమేటెడ్ కాల్. ఈ కాల్ రికార్డ్ చేయబడవచ్చు. ఇకపై కాల్ చేయవద్దని ఎప్పుడైనా చెప్పవచ్చు. WhatsApp ద్వారా సురక్షితమైన చెల్లింపు లింక్ పంపమంటారా?"
   voice.promise_to_pay:
-    en: "Thank you. We have sent a secure payment link by SMS. Goodbye."
-    hi: "धन्यवाद। हमने SMS से सुरक्षित भुगतान लिंक भेज दिया है। नमस्ते।"
-    te: "ధన్యవాదాలు. SMS ద్వారా సురక్షితమైన చెల్లింపు లింక్ పంపాము. నమస్తే."
+    en: "Thank you for your time. Goodbye."
+    hi: "आपके समय के लिए धन्यवाद। नमस्ते।"
+    te: "మీ సమయం ఇచ్చినందుకు ధన్యవాదాలు. నమస్తే."
   voice.hardship:
-    en: "I understand. I am connecting you to a member of our team now."
-    hi: "मैं समझता हूँ। मैं आपको अभी हमारी टीम के सदस्य से जोड़ रहा हूँ।"
-    te: "అర్థమైంది. ఇప్పుడే మిమ్మల్ని మా టీమ్ సభ్యుడితో కలుపుతున్నాను."
+    en: "I understand. This needs a review by our team. Goodbye."
+    hi: "मैं समझता हूँ। हमारी टीम को इसकी समीक्षा करनी होगी। नमस्ते।"
+    te: "అర్థమైంది. మా బృందం దీన్ని పరిశీలించాలి. నమస్తే."
   voice.opt_out:
     en: "Understood. We will not call you again about this. Goodbye."
     hi: "ठीक है। इस बारे में हम आपको दोबारा कॉल नहीं करेंगे। नमस्ते।"
@@ -226,10 +234,30 @@ templates:
     hi: "कृपया किसी के साथ भी OTP या PIN साझा न करें, हमारे साथ भी नहीं। हम कभी नहीं पूछेंगे।"
     te: "దయచేసి OTP లేదా PIN ఎవరితోనూ, మాతో కూడా పంచుకోకండి. మేము ఎప్పుడూ అడగము."
   voice.reprompt:
-    en: "Sorry, I did not catch that. Would you like a secure payment link by SMS?"
-    hi: "माफ़ कीजिए, मैं समझ नहीं पाया। क्या हम SMS से सुरक्षित भुगतान लिंक भेजें?"
-    te: "క్షమించండి, అర్థం కాలేదు. SMS ద్వారా సురక్షితమైన చెల్లింపు లింక్ పంపమంటారా?"
+    en: "Sorry, I did not catch that. Would you like a secure payment link on WhatsApp?"
+    hi: "माफ़ कीजिए, मैं समझ नहीं पाया। क्या हम WhatsApp पर सुरक्षित भुगतान लिंक भेजें?"
+    te: "క్షమించండి, అర్థం కాలేదు. WhatsApp ద్వారా సురక్షితమైన చెల్లింపు లింక్ పంపమంటారా?"
   voice.goodbye:
     en: "Thank you for your time. Goodbye."
     hi: "आपके समय के लिए धन्यवाद। नमस्ते।"
     te: "మీ సమయానికి ధన్యవాదాలు. నమస్తే."
+  voice.already_paid:
+    en: "Thank you for letting us know. Our team needs to verify the payment. Please don't pay again while we check. Goodbye."
+    hi: "बताने के लिए धन्यवाद। हमारी टीम को भुगतान की जाँच करनी है। जाँच पूरी होने तक दोबारा भुगतान न करें। नमस्ते।"
+    te: "చెప్పినందుకు ధన్యవాదాలు. మా బృందం చెల్లింపును తనిఖీ చేయాలి. తనిఖీ పూర్తయ్యే వరకు మళ్ళీ చెల్లించకండి. నమస్తే."
+  voice.dispute:
+    en: "I'm sorry about this. Our team needs to review the disputed charge. Goodbye."
+    hi: "इसके लिए हमें खेद है। हमारी टीम को इस विवादित शुल्क की जाँच करनी होगी। नमस्ते।"
+    te: "ఇబ్బందికి క్షమించండి. మీరు తెలిపిన ఛార్జీని మా బృందం పరిశీలించాలి. నమస్తే."
+  voice.explain:
+    en: "For privacy, please check the details directly with {merchant}. Never share a PIN or OTP on this call."
+    hi: "गोपनीयता के लिए सीधे {merchant} से जानकारी लें। इस कॉल पर पिन या ओटीपी कभी न बताएं।"
+    te: "వివరాల కోసం నేరుగా {merchant} ను సంప్రదించండి. ఈ కాల్‌లో పిన్ లేదా ఓటీపీ చెప్పకండి."
+  voice.callback_later:
+    en: "No problem, we will not keep you. Goodbye."
+    hi: "कोई बात नहीं, हम आपका ज़्यादा समय नहीं लेंगे। नमस्ते।"
+    te: "పర్వాలేదు, మీ సమయం ఎక్కువ తీసుకోము. నమస్తే."
+  voice.wrong_person:
+    en: "Sorry for the trouble. We will update our records and will not call this number about it again. Goodbye."
+    hi: "परेशानी के लिए माफ़ कीजिए। हम अपना रिकॉर्ड ठीक कर देंगे और इस बारे में इस नंबर पर दोबारा कॉल नहीं करेंगे। नमस्ते।"
+    te: "ఇబ్బందికి క్షమించండి. మా రికార్డులు సరిచేస్తాము, దీని గురించి ఈ నంబర్‌కు మళ్ళీ కాల్ చేయము. నమస్తే."

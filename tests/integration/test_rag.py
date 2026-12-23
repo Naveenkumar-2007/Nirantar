@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -11,7 +12,7 @@ from nirantar.db.session import tenant_tx
 from nirantar.llm.gateway import LLMGateway, StubProvider
 from nirantar.rag.answer import Citation, answer, check_citations
 from nirantar.rag.corpus import Chunk, Document, chunk_markdown, global_corpus
-from nirantar.rag.store import ingest, ingest_global, retrieve
+from nirantar.rag.store import Hit, ingest, ingest_global, retrieve
 
 pytestmark = pytest.mark.integration
 
@@ -82,6 +83,26 @@ def test_citation_checker_and_fail_closed(app_engine: Engine, corpus_ready: None
     assert result.status == "insufficient_evidence" and result.rejected_citations
 
 
+@pytest.mark.parametrize(("claim", "extra", "expected"), [
+    ("Returns within 14 days.", None, "answered"),
+    ("Returns within 30 days.", None, "insufficient_evidence"),
+    ("Returns within 14 days.", "invented", "insufficient_evidence"),
+    ("Returns within 14 days.", "        ", "insufficient_evidence"),
+    ("  ", None, "insufficient_evidence"),
+])
+def test_answer_requires_consistent_quotes(claim: str, extra: str | None, expected: str) -> None:
+    quote = "Returns within 14 days."
+    hit = Hit("chunk", "doc", "Returns", "tenant_policy", "Terms", quote, "tenant://terms", None, 1.0, 1)
+    citations = [{"chunk_id": "chunk", "quote": quote}]
+    if extra:
+        citations.append({"chunk_id": "chunk", "quote": extra})
+    payload = json.dumps({"answer": claim, "citations": citations})
+    llm = LLMGateway({"groq": StubProvider(lambda _m: payload, "groq")})
+    result = answer("What is the returns window?", [hit], llm)
+    assert result.status == expected
+    assert result.answer == (claim if expected == "answered" else "")
+
+
 @pytest.mark.sandbox
 def test_live_grounded_answer(app_engine: Engine, corpus_ready: None) -> None:
     if not os.environ.get("GROQ_API_KEY"):
@@ -94,3 +115,17 @@ def test_live_grounded_answer(app_engine: Engine, corpus_ready: None) -> None:
     print(result.status, result.answer, result.citations)
     assert result.status == "answered"
     assert any(c["doc_id"].startswith("IN-RBI-RBC-RECOVERY") for c in result.citations)
+
+
+def test_compliance_retrieval_quality_gate(app_engine: Engine, owner_engine: Engine, corpus_ready: None) -> None:
+    """The labelled set (evals/rag/questions.yaml, incl. business-owner phrasing): the assistant's rules-first
+    retrieval must find a correct rule in the top 5 for at least 90% of questions."""
+    from nirantar.billing.service import create_tenant
+    from nirantar.core.ids import new_id
+    from nirantar.rag.evaluate import run
+
+    tenant = new_id("ten")
+    with tenant_tx(tenant, app_engine) as c:
+        create_tenant(c, tenant, "rag-gate")
+    rep = run(app_engine, owner_engine, tenant, variant="rules_first")["variants"]["rules_first"]
+    assert rep["recall_at_k"] >= 0.9 and rep["mrr"] >= 0.8, rep["misses"]

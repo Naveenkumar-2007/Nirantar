@@ -242,6 +242,14 @@ async def test_debit_cycle_started_once_and_bad_events_dead_lettered(app_engine:
         with tenant_tx(t, app_engine) as c:
             row = c.execute(text("SELECT event_type, attempts, error FROM events.consumer_dead_letters")).one()
         assert row.event_type == "provider.webhook_received" and row.attempts == 3 and "razorpay" in row.error
+        with tenant_tx(t, app_engine) as c:
+            c.execute(text("UPDATE events.consumer_dead_letters SET replayed_at=now() WHERE event_id=:id"),
+                      {"id": bad.event_id})
+        assert await runner.process(bad.model_dump_json().encode()) == "dead_lettered"
+        with tenant_tx(t, app_engine) as c:
+            reopened = c.execute(text("SELECT attempts, replayed_at FROM events.consumer_dead_letters "
+                                      "WHERE event_id=:id"), {"id": bad.event_id}).one()
+            assert reopened.attempts == 6 and reopened.replayed_at is None
     finally:
         await env.shutdown()
 

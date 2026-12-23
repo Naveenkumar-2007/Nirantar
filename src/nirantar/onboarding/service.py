@@ -20,8 +20,10 @@ from typing import Any
 from sqlalchemy import Engine, text
 
 from nirantar.billing.service import connect_provider
+from nirantar.core.demo import is_demo
 from nirantar.core.errors import NirantarError
 from nirantar.core.ids import new_id
+from nirantar.core.payment_mode import payment_mode
 from nirantar.db.session import tenant_tx
 from nirantar.security.keys import hash_secret
 from nirantar.security.oidc import add_membership
@@ -54,12 +56,16 @@ def connect_razorpay(engine: Engine, tenant: str, key_id: str, key_secret: str, 
                      verify: Any = None) -> dict[str, Any]:
     """Verify the keys with Razorpay, then store them encrypted. Returns the webhook URL and a webhook secret the
     merchant pastes into Razorpay (shown once)."""
+    if is_demo():
+        raise OnboardingError("external payment providers are disabled in demo mode")
     key_id, key_secret = key_id.strip(), key_secret.strip()
     m = KEY_ID.match(key_id)
     if not m or len(key_secret) < 12:
         raise OnboardingError("that doesn't look like a Razorpay key id (rzp_test_… / rzp_live_…) and secret")
     mode = m.group(1)
-    if mode == "live" and os.environ.get("NIRANTAR_ENV", "local") != "production":
+    if mode == "test" and payment_mode() == "live":
+        raise OnboardingError("connect test keys in a test deployment")
+    if mode == "live" and payment_mode() == "test":
         raise OnboardingError("live keys can only be connected in production; use your test keys here")
     check = verify or _verify_razorpay
     check(key_id, key_secret)                                  # raises OnboardingError when Razorpay says no
@@ -101,7 +107,8 @@ def checklist(engine: Engine, tenant: str) -> dict[str, Any]:
     with tenant_tx(tenant, engine) as c:
         s = _settings(c, tenant)
         name: str = c.execute(text("SELECT name FROM core.tenants WHERE tenant_id=:t"), {"t": tenant}).scalar_one()
-        accounts = c.execute(text("SELECT provider, mode FROM core.provider_accounts")).all()
+        accounts = c.execute(text("SELECT provider, mode FROM core.provider_accounts WHERE mode=:m"),
+                             {"m": payment_mode()}).all()
         plans = int(c.execute(text("SELECT count(*) FROM billing.plans WHERE active")).scalar_one())
         customers = int(c.execute(text("SELECT count(*) FROM billing.customers")).scalar_one())
         enrolled = int(c.execute(text("SELECT count(*) FROM billing.subscriptions WHERE status='active'")).scalar_one())

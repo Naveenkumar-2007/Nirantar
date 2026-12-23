@@ -67,10 +67,8 @@ class CheckoutEvent:
     provider_order_id: str | None = None
 
 
-def _customer_id(conn: Connection, tenant_id: str, c: CheckoutCustomer) -> str:
-    found: str | None = conn.execute(text("SELECT customer_id FROM billing.customers WHERE tenant_id=:t AND "
-                                          "external_ref=:r"),
-                                     {"t": tenant_id, "r": c.external_ref}).scalar_one_or_none()
+def _customer_id(conn: Connection, tenant_id: str, c: CheckoutCustomer, found: str | None) -> str:
+    # Reuse existing records without changing their consent.
     if found:
         return found
     return create_customer(conn, tenant_id, NewCustomer(c.external_ref, c.name, c.phone_e164, c.email, c.language,
@@ -92,19 +90,38 @@ def record_event(conn: Connection, tenant_id: str, ev: CheckoutEvent, now: datet
     after a checkout closed are recorded but change nothing."""
     if ev.type not in EVENT_TYPES:
         raise CheckoutError(f"unknown checkout event type {ev.type!r}")
-    conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                 {"k": f"checkout:{tenant_id}:{ev.checkout_ref}"})
-    row = conn.execute(text("SELECT * FROM billing.checkout_sessions WHERE tenant_id=:t AND checkout_ref=:r"),
-                       {"t": tenant_id, "r": ev.checkout_ref}).first()
-    seen = conn.execute(text("SELECT session_id FROM ops.checkout_events WHERE tenant_id=:t AND event_id=:e"),
-                        {"t": tenant_id, "e": ev.event_id}).scalar_one_or_none()
+    # Take locks in a fixed order. Start a fresh READ COMMITTED statement after any wait.
+    shopper = ev.customer.external_ref if ev.customer else None
+    conn.execute(text("""
+        WITH event_lock AS MATERIALIZED (
+            SELECT pg_advisory_xact_lock(hashtextextended(:e,0))
+        ), cart_lock AS MATERIALIZED (
+            SELECT pg_advisory_xact_lock(hashtextextended(:r,0)) FROM event_lock
+        )
+        SELECT pg_advisory_xact_lock(hashtextextended(CAST(:customer_lock AS text),0)) FROM cart_lock
+    """), {"e": f"checkout-event:{tenant_id}:{ev.event_id}", "r": f"checkout:{tenant_id}:{ev.checkout_ref}",
+           "customer_lock": f"checkout-customer:{tenant_id}:{shopper}" if ev.customer else None})
+    row = conn.execute(text("""
+        SELECT s.session_id,s.status,s.customer_id,s.provider_order_id,e.session_id AS seen,e.type,e.payload,
+               (SELECT customer_id FROM billing.customers WHERE tenant_id=:t AND external_ref=:shopper) AS shopper_id
+        FROM (SELECT 1) anchor LEFT JOIN LATERAL (
+            SELECT session_id,status,customer_id,provider_order_id
+            FROM billing.checkout_sessions WHERE tenant_id=:t AND checkout_ref=:r FOR UPDATE
+        ) s ON true LEFT JOIN ops.checkout_events e ON e.tenant_id=:t AND e.event_id=:e
+    """), {"t": tenant_id, "r": ev.checkout_ref, "e": ev.event_id, "shopper": shopper}).one()
+    seen = row.seen
     if seen is not None:
-        return {"session_id": seen, "duplicate": True, "new": False, "status": row.status if row else None}
-    new = row is None
+        if row.session_id != seen:
+            raise CheckoutError("event already belongs to a different checkout")
+        if (row.type != ev.type or row.payload.get("failure_code") != ev.failure_code
+                or row.payload.get("amount_minor") != (ev.amount.minor if ev.amount else None)):
+            raise CheckoutError("conflicting checkout event replay")
+        return {"session_id": seen, "duplicate": True, "new": False, "status": row.status}
+    new = row.session_id is None
     if new:
         if ev.amount is None or ev.amount.minor <= 0:
             raise CheckoutError("the first event for a checkout must carry its amount")
-        customer_id = _customer_id(conn, tenant_id, ev.customer) if ev.customer else None
+        customer_id = _customer_id(conn, tenant_id, ev.customer, row.shopper_id) if ev.customer else None
         session_id = new_id("chk")
         conn.execute(text(
             "INSERT INTO billing.checkout_sessions (tenant_id, session_id, checkout_ref, customer_id, amount_minor, "
@@ -119,22 +136,29 @@ def record_event(conn: Connection, tenant_id: str, ev: CheckoutEvent, now: datet
         session_id, status = row.session_id, row.status
         if ev.customer and row.customer_id is None:
             conn.execute(text("UPDATE billing.checkout_sessions SET customer_id=:c WHERE tenant_id=:t AND "
-                              "session_id=:s"), {"c": _customer_id(conn, tenant_id, ev.customer), "t": tenant_id,
-                                                 "s": session_id})
+                              "session_id=:s"), {"c": _customer_id(conn, tenant_id, ev.customer, row.shopper_id),
+                                                 "t": tenant_id, "s": session_id})
         if ev.provider_order_id and row.provider_order_id is None:
             conn.execute(text("UPDATE billing.checkout_sessions SET provider=:p, provider_order_id=:o WHERE "
                               "tenant_id=:t AND session_id=:s"),
                          {"p": ev.provider, "o": ev.provider_order_id, "t": tenant_id, "s": session_id})
-    conn.execute(text("INSERT INTO ops.checkout_events (tenant_id, event_id, session_id, type, at, payload) VALUES "
-                      "(:t, :e, :s, :ty, :at, CAST(:p AS jsonb))"),
-                 {"t": tenant_id, "e": ev.event_id, "s": session_id, "ty": ev.type, "at": ev.at,
-                  "p": json.dumps({"failure_code": ev.failure_code, "amount_minor": ev.amount.minor if ev.amount
-                                   else None})})
-    if status == "open":
+    if status == "open" and not (new and ev.type == "initiated"):
         status = _transition(conn, tenant_id, session_id, ev)
-    Outbox(conn).add(make_event(event_type="checkout.updated", version=1, tenant_id=tenant_id, subject_id=session_id,
-                                payload={"session_id": session_id, "type": ev.type, "new": new, "status": status},
-                                source="checkout", occurred_at=now))
+    update = make_event(event_type="checkout.updated", version=1, tenant_id=tenant_id, subject_id=session_id,
+                        payload={"session_id": session_id, "type": ev.type, "new": new, "status": status},
+                        source="checkout", occurred_at=now)
+    # Commit the merchant event and the exact outbox envelope together in one database round trip.
+    conn.execute(text("""
+        WITH saved AS (
+            INSERT INTO ops.checkout_events (tenant_id, event_id, session_id, type, at, payload)
+            VALUES (:t, :e, :s, :ty, :at, CAST(:p AS jsonb)) RETURNING tenant_id, session_id
+        )
+        INSERT INTO events.outbox (tenant_id, event_id, event_type, version, subject_id, envelope)
+        SELECT tenant_id, :id, :kind, :version, session_id, CAST(:env AS jsonb) FROM saved
+    """), {"t": tenant_id, "e": ev.event_id, "s": session_id, "ty": ev.type, "at": ev.at,
+           "p": json.dumps({"failure_code": ev.failure_code, "amount_minor": ev.amount.minor if ev.amount else None}),
+           "id": update.event_id, "kind": update.event_type, "version": update.version,
+           "env": update.model_dump_json()})
     return {"session_id": session_id, "duplicate": False, "new": new, "status": status}
 
 
@@ -251,12 +275,28 @@ def apply_provider_payment(conn: Connection, tenant_id: str, provider: PaymentPr
     the original order closes it as paid (the business books its own sale)."""
     s = conn.execute(text("SELECT * FROM billing.checkout_sessions WHERE tenant_id=:t AND session_id=:s FOR UPDATE"),
                      {"t": tenant_id, "s": session_id}).one()
+    if p.provider != provider.name:
+        return {"applied": False, "reason": "identity_mismatch"}
+    if p.status == PaymentStatus.CAPTURED:
+        from nirantar.payments.domain import ProviderUnavailable
+
+        expected = Money(int(s.amount_minor), s.currency)
+        if p.amount != expected:
+            return {"applied": False, "reason": "amount_or_currency_mismatch"}
+        v = verify_capture(provider, p.provider_payment_id, expected)
+        if v.reason == "provider_unreachable":
+            raise ProviderUnavailable("checkout capture verification unavailable")
+        if not v.verified or v.observed_status != "captured":
+            return {"applied": False, "reason": "capture_not_current" if v.verified else v.reason}
     inserted = conn.execute(text(
         "INSERT INTO billing.payments (tenant_id, payment_id, provider, provider_payment_id, customer_id, "
         "amount_minor, currency, status, method, issuer, error_code, error_reason, provider_created_at, "
         "checkout_session_id) VALUES "
         "(:t, :pid, :p, :pp, :c, :a, :cur, :st, :m, :iss, :ec, :er, :pc, :s) ON CONFLICT (tenant_id, provider, "
         "provider_payment_id) DO UPDATE SET status = EXCLUDED.status WHERE billing.payments.status <> EXCLUDED.status "
+        "AND billing.payments.checkout_session_id=EXCLUDED.checkout_session_id "
+        "AND billing.payments.amount_minor=EXCLUDED.amount_minor AND billing.payments.currency=EXCLUDED.currency "
+        "AND billing.payments.status NOT IN ('captured','partially_refunded','refunded') "
         "RETURNING payment_id"),
         {"t": tenant_id, "pid": new_id("pmt"), "p": p.provider, "pp": p.provider_payment_id, "c": s.customer_id,
          "a": p.amount.minor, "cur": p.amount.currency, "st": p.status.value, "m": p.method, "iss": p.issuer,
@@ -272,12 +312,9 @@ def apply_provider_payment(conn: Connection, tenant_id: str, provider: PaymentPr
     if p.status != PaymentStatus.CAPTURED:
         return {"applied": False, "reason": p.status.value}
     if how == "original":
-        record_event(conn, tenant_id, CheckoutEvent(f"provider:{p.provider}:{p.provider_payment_id}", "paid",
+        record_event(conn, tenant_id, CheckoutEvent(f"provider:{p.provider}:{p.provider_payment_id}:paid", "paid",
                                                     s.checkout_ref, p.created_at or now, amount=p.amount), now)
         return {"applied": True, "status": "paid"}
-    v = verify_capture(provider, p.provider_payment_id, Money(int(s.amount_minor), s.currency))
-    if not v.verified:
-        return {"applied": False, "reason": v.reason}
     store = SqlLedgerStore(conn)
     ledger = Ledger(store)
     ensure_accounts(ledger, store, tenant_id, p.provider)

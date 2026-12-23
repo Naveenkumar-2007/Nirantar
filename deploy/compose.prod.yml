@@ -65,8 +65,9 @@ services:
 
   api:
     <<: *python
-    command: ["uvicorn", "nirantar.api.serve:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers",
-              "--forwarded-allow-ips", "*"]
+    # several processes: one Python process serves one CPU core (load test, ADR-0037). API_WORKERS ≈ CPU cores.
+    command: ["sh", "-c", "exec uvicorn nirantar.api.serve:app --host 0.0.0.0 --port 8000 --proxy-headers
+              --forwarded-allow-ips '*' --workers ${API_WORKERS:-4}"]
 
   services:
     <<: *python
@@ -88,6 +89,9 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
+    # connection budget (load test, ADR-0037): API_WORKERS × (pool 5 + overflow 5) + services 20 + relay + Temporal
+    # (~40) + Keycloak + backups — 200 leaves headroom for 8 API workers
+    command: ["postgres", "-c", "max_connections=200"]
     environment:
       POSTGRES_USER: nirantar_owner
       POSTGRES_PASSWORD: ${OWNER_DB_PASSWORD}
