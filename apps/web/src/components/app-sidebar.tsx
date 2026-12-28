@@ -1,20 +1,58 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  Activity, BadgeCheck, Blocks, Bot, Building2, ChevronsUpDown, ClipboardCheck, Contact, Database, FlaskConical, Gauge,
-  HandCoins, HeartHandshake, Layers, LifeBuoy, LogOut, MessagesSquare, Monitor, Moon, PlugZap, ReceiptIndianRupee, Rocket, Siren, ScrollText, ShieldCheck, Sparkles,
-  Settings2, ShoppingCart, Sun, Users, Wallet, Workflow,
+  Activity,
+  BadgeCheck,
+  Blocks,
+  Building2,
+  ChevronsUpDown,
+  ClipboardCheck,
+  Contact,
+  Gauge,
+  HandCoins,
+  Layers,
+  LifeBuoy,
+  LogOut,
+  MessagesSquare,
+  Monitor,
+  Moon,
+  PlugZap,
+  Rocket,
+  ReceiptIndianRupee,
+  ScrollText,
+  ShieldCheck,
+  Settings2,
+  Sun,
+  Users,
+  Wallet,
+  Workflow,
 } from "lucide-react";
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail,
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarRail,
 } from "@/components/ui/sidebar";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandMark } from "@/components/brand";
@@ -23,48 +61,65 @@ type Business = { tenant_id: string; name: string; roles: string[] };
 type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
 
 export const NAV: { label: string; items: NavItem[] }[] = [
-  { label: "Operate", items: [
-    { href: "/", label: "Overview", icon: Gauge },
-    { href: "/recovery", label: "Recovery", icon: HandCoins },
-    { href: "/customers", label: "Customers", icon: Contact },
-    { href: "/plans", label: "Plans", icon: Layers },
-    { href: "/conversations", label: "Conversations", icon: MessagesSquare },
-    { href: "/debits", label: "Debits", icon: Wallet },
-    { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
-    { href: "/agents", label: "AI agents", icon: Bot },
-  ] },
-  { label: "Grow", items: [
-    { href: "/retention", label: "Retention & win-back", icon: HeartHandshake },
-    { href: "/checkout-recovery", label: "Checkout recovery", icon: ShoppingCart },
-    { href: "/receivables", label: "Receivables", icon: ReceiptIndianRupee },
-    { href: "/experiments", label: "Experiments", icon: FlaskConical },
-    { href: "/automations", label: "Automations", icon: Workflow },
-  ] },
-  { label: "Intelligence", items: [
-    { href: "/models", label: "Your models", icon: Sparkles },
-    { href: "/payment-health", label: "Payment health", icon: Siren },
-    { href: "/data", label: "Data & readiness", icon: Database },
-    { href: "/assistant", label: "Policy assistant", icon: LifeBuoy },
-  ] },
-  { label: "Trust", items: [
-    { href: "/settlements", label: "Settlements", icon: BadgeCheck },
-    { href: "/compliance", label: "Compliance", icon: ShieldCheck },
-    { href: "/audit", label: "Audit trail", icon: ScrollText },
-    { href: "/connect/mcp", label: "Connected AI apps", icon: PlugZap },
-  ] },
-  { label: "Admin", items: [
-    { href: "/setup", label: "Setup", icon: Rocket },
-    { href: "/settings", label: "Settings", icon: Settings2 },
-    { href: "/settings/team", label: "Team", icon: Users },
-    { href: "/platform", label: "Platform console", icon: Blocks },
-  ] },
+  { label: "Workspace", items: [{ href: "/", label: "Overview", icon: Gauge }] },
+  {
+    label: "Recovery",
+    items: [
+      { href: "/recovery", label: "Recovery Centre", icon: HandCoins },
+      { href: "/services", label: "Services", icon: Layers },
+      { href: "/customers", label: "Customers", icon: Contact },
+      { href: "/conversations", label: "Conversations", icon: MessagesSquare },
+    ],
+  },
+  {
+    label: "Finance",
+    items: [
+      { href: "/debits", label: "Payments", icon: Wallet },
+      { href: "/receivables", label: "Invoices", icon: ReceiptIndianRupee },
+      { href: "/settlements", label: "Settlements", icon: BadgeCheck },
+      { href: "/reports", label: "Reports", icon: Activity },
+    ],
+  },
+  {
+    label: "Control",
+    items: [
+      { href: "/automations", label: "Automations", icon: Workflow },
+      { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
+      { href: "/audit", label: "Activity", icon: ScrollText },
+      { href: "/compliance", label: "Compliance", icon: ShieldCheck },
+    ],
+  },
+  {
+    label: "Management",
+    items: [
+      { href: "/setup", label: "Integrations", icon: PlugZap },
+      { href: "/settings/team", label: "Team", icon: Users },
+      { href: "/settings", label: "Settings", icon: Settings2 },
+      { href: "/assistant", label: "Help & support", icon: LifeBuoy },
+      { href: "/platform", label: "Platform console", icon: Blocks },
+    ],
+  },
 ];
 
 function initials(name?: string | null): string {
-  return (name ?? "?").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("") || "?";
+  return (
+    (name ?? "?")
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase())
+      .join("") || "?"
+  );
 }
 
-export function AppSidebar({ user, businesses, current, switchAction, demo = false, platform = false }: {
+export function AppSidebar({
+  user,
+  businesses,
+  current,
+  switchAction,
+  demo = false,
+  platform = false,
+}: {
   user: { name?: string; email?: string } | null;
   businesses: Business[];
   current?: Business;
@@ -74,7 +129,10 @@ export function AppSidebar({ user, businesses, current, switchAction, demo = fal
 }) {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const isActive = (href: string) =>
+    href === "/"
+      ? pathname === "/"
+      : pathname === href || (href !== "/settings" && pathname.startsWith(href + "/"));
   return (
     <Sidebar collapsible="icon" variant="inset">
       <SidebarHeader>
@@ -106,14 +164,19 @@ export function AppSidebar({ user, businesses, current, switchAction, demo = fal
                         <button className="w-full cursor-pointer">
                           <Building2 className="size-4" />
                           <span className="truncate">{b.name}</span>
-                          {b.tenant_id === current?.tenant_id && <BadgeCheck className="ml-auto size-4 text-primary" />}
+                          {b.tenant_id === current?.tenant_id && (
+                            <BadgeCheck className="ml-auto size-4 text-primary" />
+                          )}
                         </button>
                       </DropdownMenuItem>
                     </form>
                   ))}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
-                    <Link href="/onboarding?new=1"><Rocket className="size-4" />Start another business</Link>
+                    <Link href="/onboarding?new=1">
+                      <Rocket className="size-4" />
+                      Start another business
+                    </Link>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               )}
@@ -127,13 +190,18 @@ export function AppSidebar({ user, businesses, current, switchAction, demo = fal
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
-                {group.items.filter((item) => platform || item.href !== "/platform").map((item) => (
-                  <SidebarMenuItem key={item.href}>
-                    <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={item.label}>
-                      <Link href={item.href}><item.icon /><span>{item.label}</span></Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
+                {group.items
+                  .filter((item) => platform || item.href !== "/platform")
+                  .map((item) => (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={item.label}>
+                        <Link href={item.href}>
+                          <item.icon />
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -151,8 +219,12 @@ export function AppSidebar({ user, businesses, current, switchAction, demo = fal
                     </AvatarFallback>
                   </Avatar>
                   <div className="grid flex-1 text-left leading-tight">
-                    <span className="truncate text-sm font-medium">{user?.name ?? (demo ? "Demo business" : "Local mode")}</span>
-                    <span className="truncate text-xs text-muted-foreground">{user?.email ?? (demo ? "Synthetic data · resets on restart" : "No sign-in configured")}</span>
+                    <span className="truncate text-sm font-medium">
+                      {user?.name ?? (demo ? "Demo business" : "Local mode")}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {user?.email ?? (demo ? "Synthetic data · resets on restart" : "No sign-in configured")}
+                    </span>
                   </div>
                   <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
                 </SidebarMenuButton>
@@ -160,25 +232,43 @@ export function AppSidebar({ user, businesses, current, switchAction, demo = fal
               <DropdownMenuContent className="min-w-56" side="top" align="end">
                 <DropdownMenuLabel className="text-xs text-muted-foreground">Appearance</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={setTheme}>
-                  <DropdownMenuRadioItem value="light"><Sun className="size-4" />Light</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="dark"><Moon className="size-4" />Dark</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="system"><Monitor className="size-4" />System</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="light">
+                    <Sun className="size-4" />
+                    Light
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="dark">
+                    <Moon className="size-4" />
+                    Dark
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="system">
+                    <Monitor className="size-4" />
+                    System
+                  </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
                 {user && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
                       <DropdownMenuItem asChild>
-                        <Link href="/settings/team"><Users className="size-4" />Team</Link>
+                        <Link href="/settings/team">
+                          <Users className="size-4" />
+                          Team
+                        </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
-                        <Link href="/audit"><Activity className="size-4" />Activity</Link>
+                        <Link href="/audit">
+                          <Activity className="size-4" />
+                          Activity
+                        </Link>
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <form action="/auth/logout" method="post">
                       <DropdownMenuItem asChild>
-                        <button className="w-full cursor-pointer"><LogOut className="size-4" />Sign out</button>
+                        <button className="w-full cursor-pointer">
+                          <LogOut className="size-4" />
+                          Sign out
+                        </button>
                       </DropdownMenuItem>
                     </form>
                   </>
@@ -192,4 +282,3 @@ export function AppSidebar({ user, businesses, current, switchAction, demo = fal
     </Sidebar>
   );
 }
-

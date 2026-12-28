@@ -52,8 +52,8 @@ export default async function DataPage() {
   ]);
   return (
     <>
-      <PageHeader title="Data & model readiness"
-        subtitle="Your history flows from your payment provider and from Nirantar into a lakehouse (raw → cleaned → training-ready). Models are trained on YOUR data only once there is enough of it."
+      <PageHeader title="Data quality & readiness"
+        subtitle="Check your import history for missing or incomplete records before using predictions."
         right={<SyncButton />} />
       {!report ? (
         <Empty title="No data synced yet" hint="Press “Sync now” to import your provider history and build the training tables." />

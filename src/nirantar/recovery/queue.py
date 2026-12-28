@@ -22,6 +22,7 @@ from sqlalchemy.engine import Connection
 from nirantar.features.definitions import FEATURE_SET_ID
 from nirantar.ml.router import PRIOR_VERSION
 from nirantar.payments.eligibility import NO_PENDING_OR_PAID
+from nirantar.payments.provider_retry import STOPPED, retry_deadline
 from nirantar.recovery.history import WINDOW, failure_report
 
 SHRINK = 10                      # pseudo-observations of the overall rate added to each decline code
@@ -96,7 +97,9 @@ def build(conn: Connection, now: datetime, *, min_risk: float = MIN_RISK) -> dic
     # ---- failed debits
     failed = conn.execute(text(
         "SELECT d.debit_id, d.customer_id, d.amount_minor, d.scheduled_for, "  # noqa: S608 - static predicate only
-        "d.attempt_count, d.last_error_code, "
+        "d.attempt_count, d.last_error_code, sub.collection_method, sub.status AS subscription_status, "
+        "(SELECT min(coalesce(p.provider_created_at,p.created_at)) FROM billing.payments p "
+        "WHERE p.tenant_id=d.tenant_id AND p.debit_id=d.debit_id AND p.status='failed') AS first_failure, "
         "c.display_name, c.preferred_language, k.case_id, k.status AS case_status, "
         "(SELECT f.error_code FROM billing.payments f JOIN billing.subscriptions s "
         " ON s.tenant_id=f.tenant_id AND s.subscription_id=d.subscription_id AND f.provider=s.provider "
@@ -104,6 +107,7 @@ def build(conn: Connection, now: datetime, *, min_risk: float = MIN_RISK) -> dic
         " AND f.status='failed' AND f.amount_minor=d.amount_minor AND f.currency=d.currency "
         " ORDER BY coalesce(f.provider_created_at,f.created_at),f.payment_id LIMIT 1) AS first_code "
         "FROM billing.debits d JOIN billing.customers c ON c.tenant_id=d.tenant_id AND c.customer_id=d.customer_id "
+        "JOIN billing.subscriptions sub ON sub.tenant_id=d.tenant_id AND sub.subscription_id=d.subscription_id "
         "LEFT JOIN LATERAL (SELECT case_id, status FROM ops.cases k WHERE k.tenant_id=d.tenant_id AND "
         "k.subject_id=d.debit_id AND k.kind='debit_cycle' ORDER BY opened_at DESC LIMIT 1) k ON true "
         "WHERE d.status='failed' AND d.currency='INR' "
@@ -130,7 +134,15 @@ def build(conn: Connection, now: datetime, *, min_risk: float = MIN_RISK) -> dic
         pending = any(a.status == "pending_approval" and a.approval_status == "pending" for a in history)
         denied = [a for a in history if a.status == "denied"]
         promise = promises.get(r.debit_id)
-        if r.debit_id in busy:
+        if r.subscription_status in ("cancelled", "paused", "completed"):
+            state, why = "blocked", "subscription is inactive, review the invoice separately"
+        elif r.collection_method == "provider_subscription" and r.subscription_status not in STOPPED and (
+            r.first_failure is None or now < retry_deadline(r.first_failure)
+        ):
+            state = "provider_hold"
+            why = ("provider failure timestamp unavailable, recheck before contact" if r.first_failure is None
+                   else f"provider retry window through {retry_deadline(r.first_failure).isoformat()}")
+        elif r.debit_id in busy:
             state, why = "in_batch", f"in recovery batch {busy[r.debit_id]}"
         elif r.debit_id in open_promises:
             state, why = "promised", "promise tracker owns follow-up until the commitment is resolved"
@@ -158,7 +170,7 @@ def build(conn: Connection, now: datetime, *, min_risk: float = MIN_RISK) -> dic
                                                      "your overall recovery rate" if p is not None else None),
             "expected_minor": round(int(r.amount_minor) * p) if p is not None else None,
             "state": state, "why": why, "case_id": r.case_id,
-            "action": None if state in ("in_batch", "promised", "needs_approval") else "payment_link_whatsapp"})
+            "action": "payment_link_whatsapp" if state in ("stalled", "promise_broken") else None})
 
     # ---- upcoming debits the model expects to fail
     for r in conn.execute(text(

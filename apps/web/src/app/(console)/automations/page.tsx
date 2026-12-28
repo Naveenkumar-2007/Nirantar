@@ -35,14 +35,14 @@ export default async function AutomationsPage() {
   return (
     <>
       <PageHeader title="Automations & settings"
-        subtitle="Every number the agents use is yours: versioned, audited, and — where marked learned — estimated from your own verified outcomes."
+        subtitle="Review effective rules, approval limits and permitted channels. Changes are versioned and audited."
         right={<Link href="/automations/templates" className="rounded-md border border-border px-3 py-1.5 text-sm">Message templates →</Link>} />
 
       <div className="grid gap-4 xl:grid-cols-2">
         {/* ------------------------------------------------ what's in force now */}
         <Card title="In force right now" className="xl:col-span-2">
           <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div><div className="text-xs text-muted-foreground">M1 risk threshold</div>
+            <div><div className="text-xs text-muted-foreground">Payment risk threshold</div>
               <div className="text-lg font-semibold tabular-nums">{s.effective.risk_threshold.toFixed(2)}</div>
               <SourceBadge source={s.effective.sources.risk_threshold} /></div>
             <div><div className="text-xs text-muted-foreground">Contact effects</div>

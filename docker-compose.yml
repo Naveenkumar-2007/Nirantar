@@ -42,6 +42,7 @@ services:
     ports: ["18180:8080"]
     volumes:
       - ./infra/keycloak:/opt/keycloak/data/import:ro
+      - ./infra/themes/nirantar:/opt/keycloak/themes/nirantar:ro
 
   redis:
     image: redis:7-alpine

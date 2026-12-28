@@ -1,0 +1,417 @@
+.market .revenue section.cinema {
+  height: 1000svh;
+  position: relative;
+  padding: 0;
+  animation: none;
+  border: 0;
+  background: #121d16;
+  color: #fcfaf5;
+}
+.cineStage {
+  height: 100svh;
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-rows: 8% 84% 8%;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 60% 70%, #284337, #111b15 80%);
+}
+.filmBar,
+.filmSteps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 5vw;
+  background: #101a14;
+  font-size: clamp(12px, 1vw, 16px);
+}
+.market .filmBar a {
+  color: #f4d29f;
+}
+.filmSteps {
+  position: relative;
+}
+.filmSteps > div {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 3px;
+  background: #dab27d;
+}
+.market .filmSteps button,
+.market .listen button {
+  color: inherit;
+  border: 0;
+  padding: 6px;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+}
+.market .filmSteps button[aria-current],
+.market .listen button {
+  color: #f7d29c;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.filmSteps button span {
+  display: none;
+}
+.shot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.shot.day {
+  background: #f1e6d4;
+  color: #1a211c;
+}
+.lens {
+  position: relative;
+  width: min(100vw, 149.33svh);
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.lens canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.projected {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 800px;
+  height: 450px;
+  transform-origin: 0 0;
+  visibility: hidden;
+}
+.market .projected .endScreen {
+  width: 800px;
+  height: 450px;
+  border: none;
+  border-radius: 0;
+}
+.market .projected .endScreen .command {
+  font-size: 13px;
+}
+.renewal {
+  height: 100%;
+  background: #faf1df;
+  color: #16281d;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  font-size: 26px;
+}
+.renewal strong {
+  font:
+    38px/2.5 "Fraunces Variable",
+    Georgia,
+    serif;
+  background: #192f21;
+  color: ivory;
+  width: 100%;
+  margin-bottom: 20px;
+}
+.renewal b {
+  font:
+    600 66px/1 "Fraunces Variable",
+    Georgia,
+    serif;
+}
+.renewal em.pending {
+  background: #f5e6bc;
+  color: #644519;
+}
+.renewal em {
+  background: #f4d3bd;
+  color: #822b20;
+  padding: 8px 24px;
+  font-weight: 600;
+  font-style: normal;
+}
+.wide {
+  justify-content: flex-end;
+}
+.wide .lens {
+  width: 63%;
+  mask-image: linear-gradient(90deg, transparent, #000 18%);
+  border-radius: 0 0 0 40px;
+}
+.market .shot h2:not(.command h2) {
+  color: inherit;
+  font:
+    500 clamp(34px, 4.5vw, 84px) / 1.06 "Fraunces Variable",
+    Georgia,
+    serif;
+  text-align: left;
+  letter-spacing: -0.045em;
+  margin: 0;
+}
+.market .wide h2:not(.command h2) {
+  position: absolute;
+  left: 6%;
+  width: 37%;
+  z-index: 1;
+  text-wrap: balance;
+}
+.decision {
+  width: min(1180px, 88%);
+  display: grid;
+  grid-template-columns: 1fr 1.12fr;
+  align-items: center;
+  gap: 6vw;
+}
+.market .decision p {
+  font-size: clamp(15px, 1.4vw, 21px);
+  color: #e4e6df;
+  margin: 1em 0;
+  max-width: 44ch;
+}
+.decision small,
+.ledger strong {
+  display: block;
+  color: #f0cf9f;
+  margin: 14px 0;
+  letter-spacing: 0.04em;
+}
+.ledger {
+  border-block: 1px solid #ac936d;
+  padding-block: 1em;
+}
+.ledger > div:not(.routes) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 1px solid #ffffff36;
+  padding: 1.3em 0;
+  font-size: clamp(14px, 1.32vw, 19px);
+}
+.ledger b {
+  text-align: right;
+  font-weight: 500;
+}
+.ledger .next {
+  opacity: 0.72;
+}
+.routes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.market .routes a {
+  color: inherit;
+  padding: 1em;
+  border-bottom: 1px solid #ffffff33;
+}
+.market .routes a:nth-child(-n + 2) {
+  background: #385941;
+}
+.market .listen p {
+  font-size: 14px;
+}
+@media (max-width: 900px) {
+  .filmSteps button span {
+    display: block;
+  }
+  .filmSteps button b {
+    display: none;
+  }
+  .market .filmSteps button {
+    min-width: 30px;
+  }
+}
+@media (max-width: 700px), (prefers-reduced-motion: reduce) {
+  .market .revenue section.cinema {
+    height: 650svh;
+  }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .wide {
+    flex-direction: column;
+    justify-content: center;
+    gap: 5vh;
+  }
+  .market .wide h2:not(.command h2) {
+    position: relative;
+    left: auto;
+    width: 88%;
+    font-size: 9vw;
+  }
+  .wide .lens {
+    width: 100%;
+    mask-image: none;
+  }
+  .decision {
+    display: block;
+    font-size: 13px;
+  }
+  .market .shot .decision h2:not(.command h2) {
+    font-size: clamp(25px, 4svh, 38px);
+  }
+  .market .decision p,
+  .market .listen p {
+    font-size: clamp(12px, 1.9svh, 16px);
+    margin: 0.55em 0;
+  }
+  .ledger > div:not(.routes),
+  .market .routes a {
+    padding: 1svh 0;
+  }
+  .ledger {
+    padding: 0.5em 0;
+  }
+  .ledger strong,
+  .decision small {
+    margin: 6px 0;
+  }
+  .filmBar,
+  .filmSteps {
+    padding-inline: 3vw;
+  }
+}
+@media (max-height: 560px) {
+  .market .shot h2:not(.command h2) {
+    font-size: 6svh;
+  }
+  .decision {
+    font-size: 12px;
+  }
+  .market .decision p,
+  .ledger > div:not(.routes),
+  .market .routes a {
+    font-size: 12px;
+    padding: 3px;
+    margin: 2px;
+  }
+  .ledger {
+    padding: 0;
+  }
+  .decision small,
+  .ledger strong {
+    margin: 4px 0;
+  }
+}
+
+.serviceReel article {
+  background: #14271d;
+  color: #f7f4ed;
+  border-bottom: 1px solid #b4906177;
+}
+.serviceReel article:nth-child(3),
+.serviceReel article:nth-child(4),
+.serviceReel article:nth-child(7) {
+  background: #f1e7d5;
+  color: #17271e;
+}
+.serviceReel .wrap {
+  display: grid;
+  grid-template-columns: 1fr 1.22fr;
+  gap: 6vw;
+  align-items: center;
+  min-height: 62svh;
+  padding-block: 6vw;
+}
+.market .serviceReel h2 {
+  color: inherit;
+  text-align: left;
+  letter-spacing: -0.05em;
+  font-size: clamp(32px, 4.2vw, 66px);
+  line-height: 1.07;
+  margin: 0.4em 0;
+}
+.market .serviceReel p {
+  color: inherit;
+  margin: 0 0 2em;
+  text-align: left;
+}
+.market .serviceReel a {
+  color: inherit;
+  border-bottom: 1px solid #b49061;
+  padding-bottom: 5px;
+  font-weight: 600;
+}
+.serviceNote {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  font-size: 14px;
+  padding: 1em 0;
+  border-bottom: 1px solid #b49061;
+}
+.serviceNote b {
+  text-align: right;
+}
+@media (max-width: 700px) {
+  .serviceReel .wrap {
+    grid-template-columns: 1fr;
+    padding-block: 48px;
+  }
+  .serviceNote {
+    font-size: 12px;
+  }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .shot .lens:has(.projected:not([inert])) {
+    aspect-ratio: auto;
+  }
+  .shot .lens:has(.projected:not([inert])) canvas {
+    display: none;
+  }
+  .market .shot .projected:not([inert]) {
+    position: relative;
+    transform: none !important;
+    width: 100%;
+    height: auto;
+  }
+  .market .shot .projected .endScreen {
+    width: 100%;
+    height: 310px;
+  }
+  .market .shot .endScreen .command h2 {
+    white-space: normal;
+  }
+  .market .shot .renewal {
+    padding-bottom: 24px;
+    font-size: 16px;
+  }
+  .market .shot .renewal strong {
+    font-size: 24px;
+  }
+  .market .shot .renewal b {
+    font-size: 44px;
+  }
+}
+
+.market .serviceReel small {
+  color: inherit;
+}
+.ledger .selectedStep {
+  color: #f7d29c;
+}
+@media (max-width: 900px) {
+  .market .filmSteps button {
+    min-height: 40px;
+  }
+  .market .filmSteps button[aria-current] {
+    background: #294638;
+  }
+}
+
+.missingFrame canvas {
+  visibility: hidden;
+}
+.market .missingFrame .projected {
+  visibility: visible !important;
+  transform: scale(calc(100cqw / 800px)) !important;
+}
+.market .wide .missingFrame::before {
+  content: "Office scene unavailable";
+  position: absolute;
+  inset: 45% 20%;
+  text-align: center;
+}

@@ -1,5 +1,7 @@
 # Nirantar
 
+**V1 sandbox release candidate** · [Demo walkthrough, private setup, tests and rollback](docs/deployment/v1.md). The public sandbox evaluates synthetic cases only. Merchant accounts, admin, real payments and messaging are disabled there. The product description below covers the broader architecture.
+
 **Revenue recovery you can prove.** Nirantar (निरंतर, "continuous") finds the revenue a business is losing —
 failed subscription and UPI AutoPay payments, abandoned checkouts, overdue invoices, broken payment promises —
 diagnoses why, and recovers it with one well-timed, compliant WhatsApp message or voice call in the customer's

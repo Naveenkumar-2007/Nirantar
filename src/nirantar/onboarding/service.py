@@ -159,7 +159,8 @@ def checklist(engine: Engine, tenant: str) -> dict[str, Any]:
                                    {**history, "optional": True},          # a new business has no history:
                                    {**readiness, "optional": True}]        # neither step blocks setup
     core = [st for st in steps if not st.get("optional")]
-    return {"business": name, "steps": steps, "complete": all(st["status"] == "done" for st in core)}
+    return {"business": name, "steps": steps, "profile": ob.get("profile", {}),
+            "complete": all(st["status"] == "done" for st in core)}
 
 
 def _summary(s: dict[str, Any]) -> str:

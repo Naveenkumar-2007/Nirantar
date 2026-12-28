@@ -19,7 +19,7 @@ from typing import Any, Literal
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, HttpUrl, ValidationError, field_validator
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
 
@@ -90,9 +90,28 @@ class AskIn(BaseModel):
 
 
 class BusinessIn(BaseModel):
+    website: HttpUrl | None = None
+    monthly_transactions: int | None = Field(default=None, ge=0, le=1_000_000_000, strict=True)
+    use_case: Literal["renewals", "payments", "checkout", "invoices", "mandates", "health",
+                      "retention", "reconciliation"] | None = None
+
+    @field_validator("website")
+    @classmethod
+    def homepage_only(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value and (value.username or value.password or value.query or value.fragment or value.path != "/"):
+            raise ValueError("Enter the website origin without login details, a path or tracking parameters")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def business_name(cls, value: str) -> str:
+        if len(value.strip()) < 2:
+            raise ValueError("Enter the business name")
+        return value.strip()
+
     name: str = Field(min_length=2, max_length=80)
     segment: str = Field(default="subscription",
-                         pattern=r"^(subscription|saas|edtech|media|fitness|insurance|lending|other)$")
+                         pattern=r"^(subscription|saas|edtech|media|fitness|insurance|lending|commerce|b2b|other)$")
 
 
 class RazorpayKeysIn(BaseModel):
@@ -1400,7 +1419,10 @@ def create_app(svc: Services | None = None) -> FastAPI:
             raise HTTPException(429, f"at most {MAX_BUSINESSES_PER_USER} businesses per person")
         tenant, now = new_id("ten"), datetime.now(UTC)
         with tenant_tx(tenant, s.engine) as c:
-            create_tenant(c, tenant, body.name, {"segments": [body.segment], "onboarding": {"status": "started"}})
+            profile = body.model_dump(mode="json", exclude={"segment", "name"}, exclude_none=True)
+            create_tenant(c, tenant, body.name, {
+                "segments": [body.segment], "onboarding": {"status": "started", "profile": profile},
+            })
         add_membership(s.engine, ident.sub, tenant, ["owner"], invited_by=None)
         with tenant_tx(tenant, s.engine) as c:
             AuditChain(SqlAuditStore(c), FixedClock(now)).append(tenant, f"user:usr_{ident.sub}", "business.created",

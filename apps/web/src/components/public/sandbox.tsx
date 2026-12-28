@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { catalog } from "@/lib/catalog";
 import { recommendation, type Condition, evidence } from "@/lib/sample-case";
 
@@ -127,6 +127,38 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
   const renewal = index === 0;
   const balance = index === 2 ? "₹30,000" : amount;
   const waiting = status === "WAIT";
+  const publicDemo = process.env.NEXT_PUBLIC_SHOWCASE === "1";
+  const query = new URLSearchParams({case:String(index),advanced:String(advanced),cap:String(limit),check:policy}).toString();
+  const [gate, setGate] = useState<{key:string; reason:string}|null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState(false);
+  useEffect(()=>{
+    if(!publicDemo)return;
+    const controller=new AbortController();
+    fetch("/api/replay?"+query,{signal:controller.signal}).then(async res=>{
+      if(!res.ok)throw Error();
+      const data=await res.json();
+      if(data.demo!==true||data.stage!=="inspect"||!data.reason)throw Error();
+      if(!controller.signal.aborted){setFailure(false);setGate({key:query, reason:data.reason})}
+    }).catch(()=>{if(!controller.signal.aborted)setFailure(true)});
+    return ()=>controller.abort();
+  },[publicDemo,query]);
+  async function replay(stage:string,apply:()=>void){
+    if(!publicDemo){apply();return}
+    if(busy||gate?.key!==query)return;
+    setBusy(true);
+    try{
+      const result=await fetch("/api/replay?"+query+"&stage="+stage,{signal:AbortSignal.timeout(12000)});
+      if(!result.ok)throw Error();
+      const data=await result.json();
+      if(data.demo!==true||data.stage!==stage||data.bank_matched!==false||
+         data.currency!=="INR"||data.amount_minor!==Number(balance.replace(/[^0-9]/g,""))*100||
+         (stage==="approve"&&data.reason!=="REVIEW")||
+         (stage==="capture"&&data.captured_minor!==data.amount_minor)||
+         (stage==="settle"&&data.settled!==true))throw Error();
+      apply();
+    }catch{setFailure(true)}finally{setBusy(false)}
+  }
   return (
     <div className="split">
       <div>
@@ -151,7 +183,7 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
         <h3>Contact policy</h3>
         <label>
           Maximum reminders per week
-          <select disabled={!!decision} value={limit} onChange={(e) => set(+e.target.value)}>
+          <select disabled={!!decision||busy} value={limit} onChange={(e) => set(+e.target.value)}>
             {[0, 1, 2, 3].map((n) => (
               <option key={n}>{n}</option>
             ))}
@@ -159,7 +191,7 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
         </label>
         <label>
           Customer and payment checks
-          <select disabled={!!decision} value={policy} onChange={(e) => choose(e.target.value as Condition)}>
+          <select disabled={!!decision||busy} value={policy} onChange={(e) => choose(e.target.value as Condition)}>
             <option value="eligible">Consent recorded · No additional exclusions</option>
             <option value="opted-out">Customer opted out</option>
             <option value="paid">Matching capture found</option>
@@ -172,6 +204,8 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
         <p>One prior contact · Simulated rules only</p>
       </div>
       <div className="panel" aria-live="polite">
+        {publicDemo&&<p>{failure?"Simulation unavailable. Reset the case to retry.":gate?.key===query?"Server policy · "+gate.reason:"Checking sample policy…"}</p>}
+        <fieldset disabled={publicDemo&&(busy||failure||gate?.key!==query)} style={{minWidth:0,border:0,padding:0}}>
         <small>Demo data · {response === "Decline contact" ? "STOP" : decision || status}</small>
         {!decision ? (
           <>
@@ -186,11 +220,11 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
               <p>Renewing a mandate would only authorize future activity. No payment has been collected.</p>
             )}
             {index === 7 && <p>Bank credit not yet matched. Reconciliation remains open.</p>}
-            {status === "REVIEW" && (
+            {status === "REVIEW" && (!publicDemo||gate?.key===query&&gate.reason==="REVIEW") && (
               <>
                 <blockquote className="my-5 rounded-lg bg-[#edf2e7] p-5">{body}</blockquote>
                 <div className="buttons">
-                  <button className="cta" onClick={() => decide("Approved")}>
+                  <button className="cta" onClick={() => replay("approve",()=>decide("Approved"))}>
                     Approve simulation
                   </button>
                   <button className="cta outlineBtn" onClick={() => decide("Rejected")}>
@@ -232,7 +266,7 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
           <>
             <h3>Customer view · Sample link</h3>
             <p>Hosted checkout preview · {balance}. Payment pending. No payment credentials required.</p>
-            <button className="cta mt-4" onClick={() => verify(true)}>
+            <button className="cta mt-4" onClick={() => replay("capture",()=>verify(true))}>
               Simulate provider confirmation
             </button>
           </>
@@ -244,7 +278,7 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
               credit not yet matched. Reconciliation remains open.
             </p>
             {!settled && !exception && (
-              <button className="link" onClick={() => settle(true)}>
+              <button className="link" onClick={() => replay("settle",()=>settle(true))}>
                 Simulate settlement confirmation
               </button>
             )}
@@ -278,10 +312,10 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
               </p>
             ) : (
               <>
-                <button className="line" onClick={() => record("refund")}>
+                <button className="line" onClick={() => replay("refund",()=>record("refund"))}>
                   Simulate full refund
                 </button>
-                <button className="line" onClick={() => record("dispute")}>
+                <button className="line" onClick={() => replay("dispute",()=>record("dispute"))}>
                   Simulate dispute
                 </button>
               </>
@@ -303,7 +337,7 @@ function Run({ index, firm, reset }: { index: number; firm: number; reset: () =>
             {(verified||index===7)&&<li>Bank credit unmatched</li>}
           </ol>
         </details>
-        <button className="link mt-6" onClick={reset}>
+        </fieldset><button className="link mt-6" onClick={reset}>
           Reset case
         </button>
         <Link className="link ml-6" href="/welcome">

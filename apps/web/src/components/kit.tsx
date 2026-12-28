@@ -17,7 +17,7 @@ export function PageHeader({ title, subtitle, right, eyebrow }: {
         <h1 className="text-3xl font-semibold tracking-tight text-foreground" >{title}</h1>
         {subtitle && <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{subtitle}</p>}
       </div>
-      {right && <div className="flex items-center gap-2">{right}</div>}
+      {right && <div className="flex max-w-full flex-wrap items-center gap-2">{right}</div>}
     </div>
   );
 }
@@ -28,10 +28,10 @@ export function Card({ title, description, action, children, className = "" }: {
   return (
     <UiCard className={cn("shadow-card", className)}>
       {(title || action) && (
-        <CardHeader>
+        <CardHeader className="max-sm:flex max-sm:flex-col">
           {title && <CardTitle className="text-sm font-semibold">{title}</CardTitle>}
           {description && <CardDescription>{description}</CardDescription>}
-          {action && <CardAction>{action}</CardAction>}
+          {action && <CardAction className="max-sm:max-w-full">{action}</CardAction>}
         </CardHeader>
       )}
       <CardContent>{children}</CardContent>

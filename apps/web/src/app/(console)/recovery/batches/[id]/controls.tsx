@@ -21,6 +21,7 @@ export function BatchControls({ batchId, running }: { batchId: string; running: 
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => router.refresh()}><RefreshCw />Refresh</Button>
+      <Button asChild variant="outline" size="sm"><a href={"/recovery/batches/"+encodeURIComponent(batchId)+"/export"} download>Export CSV</a></Button>
       <Button variant="outline" size="sm" onClick={() => window.print()}><Printer />Print report</Button>
       {running && <Button variant="destructive" size="sm" onClick={stop} disabled={pending}><OctagonX />Stop batch</Button>}
     </>

@@ -5,7 +5,14 @@ import { FLOW_COOKIE, cookieOptions, seal } from "@/lib/session";
 
 /** Start sign-in: authorization code + PKCE (S256) + state + nonce, kept in a short-lived encrypted cookie. */
 export async function GET(request: NextRequest) {
-  const cfg = await config();
+  const origin = new URL(appUrl());
+  if (request.headers.get("host") !== origin.host || request.nextUrl.protocol !== origin.protocol) {
+    const canonical = new URL("/auth/login", origin);
+    canonical.search = request.nextUrl.search;
+    return NextResponse.redirect(canonical);
+  }
+  const cfg = await config().catch(() => null);
+  if (!cfg) return NextResponse.redirect(new URL("/login?error=signin_failed", origin));
   const verifier = client.randomPKCECodeVerifier();
   const state = client.randomState();
   const nonce = client.randomNonce();

@@ -39,6 +39,11 @@ class ProviderStillRetrying(ValueError):
     pass
 
 
+def retry_deadline(first_failure: datetime) -> datetime:
+    """Include half a day for the final provider event to arrive."""
+    return first_failure + timedelta(days=PROVIDER_RETRY_DAYS, hours=12)
+
+
 def retry_window_end(conn: Connection, tenant_id: str, debit_id: str) -> datetime | None:
     """When the provider stops retrying this debit, or None if it is not retrying (not provider-run, the
     subscription is halted/cancelled, or the window has passed — callers compare with now)."""
@@ -53,7 +58,7 @@ def retry_window_end(conn: Connection, tenant_id: str, debit_id: str) -> datetim
     if row.first_failure is None:
         return None
     first: datetime = row.first_failure
-    return first + timedelta(days=PROVIDER_RETRY_DAYS, hours=12)    # + half a day for the last retry to report
+    return retry_deadline(first)
 
 
 def assert_not_racing_provider(conn: Connection, tenant_id: str, debit_id: str, now: datetime) -> None:

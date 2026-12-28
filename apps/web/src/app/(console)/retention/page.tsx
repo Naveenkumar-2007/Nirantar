@@ -24,7 +24,7 @@ type Resp = {
 
 const inr = (m: number) => `₹${Math.round(m / 100).toLocaleString("en-IN")}`;
 const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
-const TITLE: Record<string, string> = { m6_churn: "Churn in 60 days (M6)", m13_churn_type: "Churn reason (M13)" };
+const TITLE: Record<string, string> = { m6_churn: "Churn in 60 days", m13_churn_type: "Churn reason" };
 
 export default async function RetentionPage() {
   const r = await api<Resp>("/v1/retention/overview");
@@ -57,7 +57,7 @@ export default async function RetentionPage() {
             </p>
           </> : <Empty title="Not enough churn history" hint={r.fit?.report.sbg_note ?? "Run a data sync; the fit needs ≥30 paying subscribers and ≥5 churns."} />}
         </Card>
-        <Card title="Churn models (trained on your data, must beat a transparent baseline)">
+        <Card title="Prediction details">
           <ul className="space-y-3">
             {["m6_churn", "m13_churn_type"].map((name) => {
               const m = latest(name);

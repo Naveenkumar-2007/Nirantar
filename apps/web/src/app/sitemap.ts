@@ -1,10 +1,11 @@
+import {industries} from "@/lib/catalog";
 ﻿import type { MetadataRoute } from "next";
 export default function sitemap(): MetadataRoute.Sitemap {
   const base = process.env.NIRANTAR_APP_URL;
   if (!base) return [];
   return [
     "",
-    "product",
+    "product","retention","mandates","reconciliation",...industries.map(([slug])=>"solutions/"+slug),
     "workforce",
     "health",
     "intelligence",

@@ -29,13 +29,13 @@ export default async function PaymentHealthPage() {
       <PageHeader eyebrow="Intelligence" title="Payment health"
         subtitle="When a bank or UPI app is failing, Nirantar notices from payment patterns across the platform, stops treating your customers as defaulters for the bank's fault, and — once it recovers — sends each affected customer an honest retry link." />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat emphasis={open > 0} label="Live incidents" icon={<Siren />} value={open} hint={open ? "customers on these issuers are not chased" : "all issuers healthy"} />
+        <Stat emphasis={open > 0} label="Live incidents" icon={<Siren />} value={open} hint={open ? "customers on these issuers are not chased" : "no open incidents reported"} />
         <Stat label="Incidents (30 days)" icon={<Activity />} value={incidents.length} hint="detected by change-point model M4" />
         <Stat label="Your payments hit" icon={<ShieldCheck />} value={affected} hint="failed because of a bank, not your customer" />
         <Stat label="Recovered after incidents" icon={<BadgeIndianRupee />} value={inr(recovered)} hint="verified with your provider" />
       </div>
       <Card title="Incidents" description="Failure rate per issuer compared with its normal rate. Only aggregates are shared across businesses — never customer data." className="mt-6">
-        {incidents.length === 0 ? <Empty icon={<ShieldCheck />} title="No incidents in the last 30 days" hint="Every issuer your customers pay through has been healthy." /> : (
+        {incidents.length === 0 ? <Empty icon={<ShieldCheck />} title="No incidents in the last 30 days" hint="No incidents were returned for this period." /> : (
           <Table head={["Issuer", "Status", "Failure rate", "Started", "Duration", "Your customers"]}>
             {incidents.map((i) => (
               <Tr key={i.incident_id}>

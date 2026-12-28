@@ -17,8 +17,8 @@ async function noSeriousA11y(page: Page) {
 
 test("landing page explains the product and links into it", async ({ page }) => {
   await page.goto("/welcome");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Meet the AI workforce");
-  await expect(page.getByRole("link", { name: /open the console/i }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Find revenue");
+  await expect(page.getByRole("link", { name: /interactive demo/i }).first()).toBeVisible();
   await noHorizontalScroll(page);
   await noSeriousA11y(page);
 });
@@ -26,7 +26,7 @@ test("landing page explains the product and links into it", async ({ page }) => 
 test("overview shows verified money from the real pipeline, labelled as a demo", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Demo · synthetic data · nothing is sent")).toBeVisible();
-  await expect(page.getByText(/Recovered \(verified\)/).first()).toBeVisible();
+  await expect(page.getByText(/Recovered debit captures/).first()).toBeVisible();
   await expect(page.getByText(/₹[\d,]+\.\d\d/).first()).toBeVisible();
   await noHorizontalScroll(page);
   await noSeriousA11y(page);
@@ -61,7 +61,7 @@ test("command palette jumps to a page from the keyboard", async ({ page, isMobil
   test.skip(isMobile, "keyboard shortcut is a desktop affordance");
   await page.goto("/");
   await page.keyboard.press("Control+k");
-  await page.getByPlaceholder("Search pages and actions…").fill("receivables");
+  await page.getByPlaceholder("Search pages and actions…").fill("invoices");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/receivables$/);
 });

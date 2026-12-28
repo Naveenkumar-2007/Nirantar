@@ -1,4 +1,5 @@
-import {WorkspaceRefresh} from "@/components/workspace-refresh";
+import { Bell } from "lucide-react";
+import { WorkspaceRefresh } from "@/components/workspace-refresh";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { api } from "@/lib/api";
@@ -16,37 +17,58 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   const session = await getSession();
   const me = session ? await api<Me>("/v1/me") : null;
   const businesses = me?.businesses ?? [];
-  const current = businesses.find((b) => b.tenant_id === session?.tenant) ??
+  const current =
+    businesses.find((b) => b.tenant_id === session?.tenant) ??
     (businesses.length === 1 ? businesses[0] : undefined);
   const open = (await cookies()).get("sidebar_state")?.value !== "false";
   const demo = process.env.NIRANTAR_DEMO === "1";
   const automation = await api<{ paused: boolean; reason: string }>("/v1/automation").catch(() => null);
   return (
     <SidebarProvider defaultOpen={open}>
-      <AppSidebar user={session ? { name: session.name, email: session.email } : null} businesses={businesses}
-        current={current} switchAction={switchBusiness} demo={demo} platform={canUsePlatform(session)} />
+      <AppSidebar
+        user={session ? { name: session.name, email: session.email } : null}
+        businesses={businesses}
+        current={current}
+        switchAction={switchBusiness}
+        demo={demo}
+        platform={canUsePlatform(session)}
+      />
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 rounded-t-xl border-b border-border bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
           <span className="truncate text-sm text-muted-foreground">{current?.name ?? "Nirantar"}</span>
-          <WorkspaceRefresh /><CommandMenu platform={canUsePlatform(session)} />
+          <Link href="/approvals" className="ml-auto p-2 hover:text-primary" aria-label="Review pending decisions">
+            <Bell size={17} />
+          </Link>
+          <WorkspaceRefresh />
+          <CommandMenu platform={canUsePlatform(session)} />
           {demo && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"
-              title="Synthetic business. Mock payments; no WhatsApp message or call is ever sent. Resets on restart.">
+            <span
+              className="inline-flex max-sm:max-w-40 items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"
+              title="Synthetic business. Mock payments; no WhatsApp message or call is ever sent. Resets on restart."
+            >
               <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
               Demo · synthetic data · nothing is sent
             </span>
           )}
         </header>
         {automation?.paused && (
-          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-danger-soft px-4 py-2 text-sm text-danger md:px-8">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-danger-soft px-4 py-2 text-sm text-danger md:px-8"
+          >
             <strong>Automation is paused.</strong>
-            <span>No agent or batch will contact customers or charge anyone{automation.reason ? ` — ${automation.reason}` : ""}.</span>
-            <Link href="/settings" className="underline underline-offset-2">Resume in Settings</Link>
+            <span>
+              No agent or batch will contact customers or charge anyone
+              {automation.reason ? ` — ${automation.reason}` : ""}.
+            </span>
+            <Link href="/settings" className="underline underline-offset-2">
+              Resume in Settings
+            </Link>
           </div>
         )}
-        <main className="min-w-0 flex-1 px-4 py-6 md:px-8">{children}</main>
+        <div className="min-w-0 flex-1 px-4 py-6 md:px-8">{children}</div>
       </SidebarInset>
     </SidebarProvider>
   );

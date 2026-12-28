@@ -36,6 +36,9 @@ export async function planBatch(itemIds: string[]): Promise<Result<Plan>> {
 export async function launchBatch(input: { itemIds: string[]; name: string; holdoutPct: number; windowDays: number })
   : Promise<Result<{ batch_id: string }>> {
   const ids = clean(input.itemIds);
+  if (!Number.isInteger(input.holdoutPct) || input.holdoutPct < 0 || input.holdoutPct > 50 ||
+      !Number.isInteger(input.windowDays) || input.windowDays < 1 || input.windowDays > 30)
+    return {ok:false,message:"Use a whole percentage from 0 to 50 and a window from 1 to 30 days."};
   const name = input.name.trim().slice(0, 120);
   if (!ids || !name) return { ok: false, message: "a name and at least one item are required" };
   try {

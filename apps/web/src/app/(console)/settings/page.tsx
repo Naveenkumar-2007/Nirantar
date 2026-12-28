@@ -15,7 +15,7 @@ const SECTIONS = [
   { href: "/setup", icon: Building2, title: "Business & payments", body: "Your business profile and the payment provider Nirantar collects through (Razorpay test or live)." },
   { href: "/connect/mcp", icon: PlugZap, title: "Integrations & API", body: "API keys, a store key for checkout events, and AI apps connected over MCP — each with its own permissions." },
   { href: "/compliance", icon: Scale, title: "Compliance", body: "The policies every action is checked against, and what each one blocked." },
-  { href: "/agents", icon: Bot, title: "AI agents", body: "What each agent may do, what it did, and every decision with its policy result." },
+  { href: "/agents", icon: Bot, title: "Decision activity", body: "What each agent may do, what it did, and every decision with its policy result." },
   { href: "/audit", icon: ScrollText, title: "Audit trail", body: "The tamper-evident record of every action, approval and change." },
 ] as const;
 
@@ -51,7 +51,7 @@ export default async function SettingsPage() {
       </div>
 
       {automation && (
-        <Card title="Kill switch" description="Stop all automated outreach and charging for this business in one step." className="mt-6">
+        <Card title="Business automation" description="Stop all automated outreach and charging for this business in one step." className="mt-6">
           <AutomationSwitch paused={automation.paused} reason={automation.reason} />
         </Card>
       )}

@@ -1,0 +1,130 @@
+body#keycloak-bg,
+#keycloak-bg .pf-v5-c-login {
+  background: #f3efe7;
+  color: #1a211c;
+  font-family: Arial, sans-serif;
+}
+#keycloak-bg .pf-v5-c-login {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+}
+#keycloak-bg .pf-v5-c-login__container {
+  display: block;
+  width: min(100%, 1020px);
+  max-width: none;
+  padding: 0;
+  position: relative;
+  background: #fcfaf5;
+  border: 1px solid #d7caba;
+  border-radius: 19px;
+  overflow: hidden;
+  box-shadow: 0 16px 50px #38261320;
+}
+#keycloak-bg .pf-v5-c-login__container:after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 52%;
+  background: url(../img/office.webp) center/cover;
+}
+#keycloak-bg #kc-header {
+  display: block;
+  padding: 28px 5% 0;
+  margin: 0;
+  width: 52%;
+  text-align: left;
+}
+#keycloak-bg #kc-header-wrapper {
+  font-size: 0;
+  line-height: 1;
+  padding: 0;
+  letter-spacing: 0;
+}
+#kc-header-wrapper:before {
+  content: "nirantar.";
+  font:
+    bold 38px Georgia,
+    serif;
+  letter-spacing: -2px;
+  color: #173c2b;
+  text-transform: none;
+}
+#keycloak-bg .pf-v5-c-login__main {
+  width: 52%;
+  background: transparent;
+  box-shadow: none;
+  color: #1a211c;
+}
+#keycloak-bg .pf-v5-c-login__main > * {
+  background: transparent;
+  padding: 18px 9.6%;
+}
+#kc-page-title {
+  font:
+    500 clamp(30px, 3vw, 44px) / 1.06 Georgia,
+    serif;
+  color: #14291c;
+  letter-spacing: -1.4px;
+}
+#keycloak-bg a {
+  color: #164832;
+  text-decoration: underline;
+  font-weight: 600;
+}
+#keycloak-bg .pf-v5-c-button.pf-m-primary {
+  background: #1c4937;
+  color: white;
+  border-radius: 6px;
+  font-weight: 600;
+  min-height: 45px;
+}
+#keycloak-bg
+  :is(
+    .pf-v5-c-form-control,
+    input,
+    label,
+    .pf-v5-c-form__label-text,
+    .pf-v5-c-button.pf-m-control,
+    #kc-registration
+  ) {
+  color: #1a211c;
+}
+#keycloak-bg .pf-v5-c-form-control {
+  background: white;
+  min-height: 40px;
+  border-radius: 5px;
+  border: 1px solid #948877;
+}
+#keycloak-bg :focus-visible {
+  outline: 3px solid #956229;
+  outline-offset: 3px;
+}
+#keycloak-bg .pf-v5-c-login__main-footer-band {
+  background: #ede7d9;
+  color: #17261a;
+}
+@media (max-width: 760px) {
+  #keycloak-bg .pf-v5-c-login__container:after {
+    display: none;
+  }
+  #keycloak-bg .pf-v5-c-login__main,
+  #keycloak-bg #kc-header {
+    width: 100%;
+  }
+  #keycloak-bg #kc-header {
+    padding-left: 9.6%;
+  }
+}
+
+#keycloak-bg .pf-v5-c-login__main {
+  border-top: 2px solid #b49061;
+}
+#keycloak-bg input[type="submit"],
+#keycloak-bg button[type="submit"].pf-m-primary {
+  color: #fff !important;
+  background: #1c4937;
+}
+#keycloak-bg #kc-header-wrapper {
+  text-align: left;
+}

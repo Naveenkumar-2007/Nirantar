@@ -61,3 +61,22 @@ def test_failure_history_requires_identical_follow_up_and_current_evidence(app_e
                        "WHERE tenant_id=:tenant AND status='captured'"), {"tenant": tenant, "now": now})
         assert failure_report(c, mature)["rate"] == 0
         assert build(c, mature)["history"]["overall_recovery_rate"] == 0
+
+
+def test_provider_hold_cannot_be_selected_for_a_batch(app_engine):
+    from nirantar.recovery.batch import BatchError, _pick
+
+    now = datetime.now(UTC)
+    tenant = seed(app_engine, now)
+    with tenant_tx(tenant, app_engine) as c:
+        c.execute(text("UPDATE billing.subscriptions SET collection_method='provider_subscription'"))
+        c.execute(text("UPDATE billing.payments SET provider_created_at=:now WHERE status='failed'"), {"now": now})
+        rows = [x for x in build(c, now)["items"] if x["kind"] == "failed_debit"]
+        assert rows and all(x["state"] == "provider_hold" and x["action"] is None for x in rows)
+        with pytest.raises(BatchError, match="nothing to do"):
+            _pick(c, [rows[0]["item_id"]], now)
+        later = now + timedelta(days=4)
+        assert _pick(c, [rows[0]["item_id"]], later)[0]["action"] == "payment_link_whatsapp"
+        c.execute(text("UPDATE billing.subscriptions SET status='cancelled'"))
+        with pytest.raises(BatchError, match="nothing to do"):
+            _pick(c, [rows[0]["item_id"]], later)

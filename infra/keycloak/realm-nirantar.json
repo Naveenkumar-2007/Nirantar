@@ -1,6 +1,7 @@
 {
   "realm": "nirantar",
   "displayName": "Nirantar",
+  "loginTheme": "nirantar",
   "enabled": true,
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,

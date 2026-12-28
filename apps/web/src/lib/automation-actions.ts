@@ -6,6 +6,7 @@ import type { FormResult } from "@/lib/billing-actions";
 
 /** The kill switch. The API requires agents:operate and records a new settings version plus an audit entry. */
 export async function setAutomation(_: FormResult | null, f: FormData): Promise<FormResult> {
+  if(!["0","1"].includes(String(f.get("pause"))))return {ok:false,message:"Choose pause or resume."};
   const pause = f.get("pause") === "1";
   const reason = String(f.get("reason") ?? "").trim();
   if (reason.length < 3) return { ok: false, message: "say why (at least a few words) — it is recorded" };

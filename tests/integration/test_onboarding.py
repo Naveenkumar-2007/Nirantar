@@ -149,3 +149,46 @@ def test_invites_need_a_verified_email(client: TestClient, keys: Any) -> None:
     team = client.get("/v1/team", headers=owner).json()
     assert {m["user_sub"] for m in team["members"]} >= {bob} and team["invites"] == []
     assert client.delete(f"/v1/team/invites/{inv['invite_id']}", headers=owner).status_code == 404   # used already
+
+
+def test_two_empty_workspaces_profile_and_isolation(client: TestClient, keys: Any, app_engine: Engine,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    from nirantar.billing.service import connect_provider
+    from nirantar.demo.receivable import partial_invoice
+
+    monkeypatch.setenv("NIRANTAR_DEMO", "1")
+    a, b = tok(keys, str(uuid.uuid4())), tok(keys, str(uuid.uuid4()))
+    for invalid in ({"name": "  "}, {"website": "https://owner:private@example.org"},
+                    {"website": "https://example.org/?secret=token"}, {"monthly_transactions": -1},
+                    {"monthly_transactions": 3.5}, {"use_case": "authorize"}):
+        assert client.post("/v1/businesses", json={"name": "Test", **invalid}, headers=a).status_code == 422
+    profile = {"website": "https://example.org/", "monthly_transactions": 0, "use_case": "invoices"}
+    merchant = client.post("/v1/businesses", json={"name": "Test A", "segment": "b2b", **profile}, headers=a)
+    first = merchant.json()["tenant_id"]
+    second = client.post("/v1/businesses", json={"name": "Test B", "segment": "commerce"}, headers=b).json()["tenant_id"]
+    assert first != second
+    for owner in (a, b):
+        assert client.get("/v1/customers", headers=owner).json()["items"] == []
+        assert client.get("/v1/invoices", headers=owner).json()["items"] == []
+        assert client.get("/v1/overview", headers=owner).json()["debits"]["total"] == 0
+        assert client.get("/platform/health", headers=owner).status_code == 401
+        assert client.get("/platform/tenants", headers=owner).status_code == 401
+    assert client.get("/v1/onboarding", headers=a).json()["profile"] == profile
+    assert client.get("/v1/onboarding", headers=b).json()["profile"] == {}
+    # Fixture-only connection. No public API can select or enable this injected provider.
+    with tenant_tx(first, app_engine) as c:
+        c.execute(text("UPDATE core.tenants SET settings=settings || jsonb_build_object('demo', true) "
+                       "WHERE tenant_id=:id"), {"id": first})
+        connect_provider(c, first, "mock", "test", "literal:unused", "literal:test")
+    customer = client.post("/v1/customers", headers=a, json={
+        "name": "Sandbox account", "phone": "+12025550115", "whatsapp_consent": False,
+    }).json()["customer_id"]
+    invoice = partial_invoice(app_engine, first)
+    row = client.get("/v1/invoices", headers=a).json()["items"][0]
+    assert row["amount_minor"] - row["paid_minor"] == 3_000_000
+    assert client.get("/v1/invoices", headers=b).json()["items"] == []
+    assert client.get("/v1/customers", headers=b).json()["items"] == []
+    assert client.get(f"/v1/customers/{customer}", headers=b).status_code == 404
+    assert client.get(f"/v1/invoices/{invoice}", headers=b).status_code == 404
+    assert client.get("/v1/onboarding", headers={**b, "X-Nirantar-Tenant": first}).status_code == 403
+    assert client.get("/v1/onboarding", headers=b).json()["steps"][1]["status"] == "todo"

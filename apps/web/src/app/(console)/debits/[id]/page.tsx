@@ -30,13 +30,13 @@ export default async function DebitDetail({ params }: { params: Promise<{ id: st
         subtitle={`Due ${day(d.debit.scheduled_for)} · ${d.debit.segment} · language ${d.debit.preferred_language}`}
         right={<Badge>{d.debit.status}</Badge>} />
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat label="M1 failure risk" value={pred ? pct(pred.score) : "—"} hint={pred ? `model v${pred.model_version}` : "no prediction"} />
+        <Stat label="Payment failure risk" value={pred ? pct(pred.score) : "—"} hint={pred ? `model v${pred.model_version}` : "no prediction"} />
         <Stat label="Attempts" value={d.debit.attempt_count} />
         <Stat label="Case" value={d.case ? <Badge>{d.case.status}</Badge> : "—"} hint={d.case?.case_id} />
-        <Stat label="Labels written" value={d.labels.length}
+        <Stat label="Recorded outcomes" value={d.labels.length}
           hint={d.labels.map((l) => `${l.label_name}=${String(l.value.value)}`).join(" · ") || "awaiting verified outcome"} />
       </div>
-      <Card title="Timeline (events and agent actions)" className="mt-6">
+      <Card title="Payment and decision timeline" className="mt-6">
         <ol className="relative space-y-4 border-l border-border pl-5">
           {d.timeline.map((t, i) => (
             <li key={i}>

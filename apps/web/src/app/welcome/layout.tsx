@@ -1,9 +1,13 @@
-import "./workforce.css";
-import { Header, Footer } from "@/components/workforce/shell";
+import "@fontsource-variable/fraunces";
+import "./public.css";
+import "./revenue.css";
+import "./cinema.css";
+import "./focus.css";
+import { Header, Footer } from "@/components/public/navigation";
 
 export default function PublicLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="wf">
+    <div className="market">
       <Header />
       {children}
       <Footer />

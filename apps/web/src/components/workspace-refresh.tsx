@@ -7,7 +7,7 @@ export function WorkspaceRefresh() {
     path = usePathname();
   const [auto, setAuto] = useState(false);
   const [pending, start] = useTransition();
-  const enabled = ["/", "/agents", "/platform", "/payment-health"].includes(path);
+  const enabled = ["/", "/services", "/reports", "/approvals", "/agents", "/platform", "/payment-health"].includes(path);
   useEffect(() => {
     if (!auto || pending || !enabled) return;
     const timer = setInterval(() => {
