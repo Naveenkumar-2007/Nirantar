@@ -21,3 +21,9 @@ From apps/web run node e2e/v10.mjs, node e2e/v10-tour.mjs and node e2e/focus-cas
 ## Rollback
 
 The original working tree had 95 changed or untracked entries. The exact files changed from this prior state were copied under .local/v10-rollback before editing. Restore the specific mirrored files, preserve newer edits, then rebuild. The staging change is local only. Do not deploy a partial commit without the existing uncommitted application dependencies.
+
+## Additional verification
+
+The dark-mode regression was reproduced before editing and corrected by limiting the previous ivory theme to light roots and defining the setup palette locally. The five-page matrix ran at four widths. The wider Playwright run visited 44 routes at each width, with selected axe rules on a subset. Initial results in routes/merchant.json found two keyboard-scroll issues on Reports. The updated shared table now has a focusable region. See reports.log and routes/reports.json for the successful four-width rerun. Login and logout passed after replacing a fixed test sleep with a navigation wait. See login-retry.log. See walkthrough.mp4 for the HTML narrative and interactive simulation. The old V9 gallery describes a separate version.
+
+Run node e2e/v10-routes.mjs and node e2e/v10-login.mjs with the isolated seeded backend and both servers active. To reproduce only the table retest use node e2e/v10-routes.mjs --reports. Run node e2e/v10-gallery.mjs after recording and browser checks. All screenshots and videos stay under the ignored local build directory.
