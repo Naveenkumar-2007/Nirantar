@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { api } from "@/lib/api";
 import { BusinessForm } from "./form";
@@ -14,7 +15,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   if (me.businesses.length > 0 && (await searchParams).new !== "1") redirect("/");
   return (
     <main className="businessSetup">
-      <aside><a href="/welcome">nirantar.</a><h2>Start with a read-only review.</h2>
+      <aside><Link href="/welcome">nirantar.</Link><h2>Start with a read-only review.</h2>
       <ol aria-label="Workspace setup"><li aria-current="step">Business and recovery goals</li><li>Select services</li><li>Connect a payment source</li><li>Review permissions and confirm</li></ol>
       <p>Only the first step creates your workspace. You can return to Setup to connect a source later.</p></aside>
       <div className="setupFields">
