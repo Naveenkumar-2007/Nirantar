@@ -20,7 +20,7 @@ RUN npm run build
 # ---------------------------------------------------------------- python (locked dependencies)
 FROM python:3.12-slim-bookworm AS py
 COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+ENV UV_HTTP_TIMEOUT=180 UV_CONCURRENT_DOWNLOADS=4 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --all-extras --no-install-project
