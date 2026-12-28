@@ -15,8 +15,11 @@ WORKDIR /build
 RUN go mod download github.com/caddyserver/caddy/v2@v2.11.9 && \
     cp -R "$(go env GOPATH)/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/." . && \
     chmod -R u+w . && \
-    go get github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.62.0 && \
+    go get github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.64.0 && \
     mkdir -p /out && CGO_ENABLED=0 go build -trimpath -o /out/caddy ./cmd/caddy
+
+FROM caddy:2.11.9-alpine AS production-edge
+COPY --from=edge /out/caddy /usr/bin/caddy
 
 FROM node:22-bookworm-slim AS web
 WORKDIR /web

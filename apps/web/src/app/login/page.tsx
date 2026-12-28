@@ -25,6 +25,7 @@ export default async function LoginPage({
           </Link>
           <h1>Run your recovery operations with confidence.</h1>
           <p>Sign in to your Nirantar business workspace.</p>
+          {process.env.NIRANTAR_LOCAL_REVIEW === "1" && <p className="entryNotice">Local workspace · Use test data only. No payments or outreach.</p>}
           {process.env.NIRANTAR_DEMO === "1" && (
             <p className="entryNotice">Local sandbox · Test identities only</p>
           )}

@@ -35,7 +35,8 @@ x-python: &python
 
 services:
   caddy:
-    image: caddy:2.11.7-alpine
+    image: nirantar-edge:${NIRANTAR_VERSION:-latest}
+    build: { context: .., dockerfile: Dockerfile, target: production-edge }
     restart: unless-stopped
     ports: ["80:80", "443:443"]
     environment:
@@ -60,6 +61,8 @@ services:
       NIRANTAR_OIDC_CLIENT_ID: nirantar-dashboard
       NIRANTAR_OIDC_CLIENT_SECRET: ${NIRANTAR_DASHBOARD_CLIENT_SECRET}
       NIRANTAR_SESSION_SECRET: ${NIRANTAR_SESSION_SECRET}
+      NIRANTAR_PLATFORM_SUBJECTS: "${NIRANTAR_PLATFORM_SUBJECTS:-}"
+      NIRANTAR_PLATFORM_KEY: "${PLATFORM_ADMIN_KEY:?platform key required}"
       NIRANTAR_MCP_URL: https://${NIRANTAR_DOMAIN}/mcp
     depends_on: [api]
 
@@ -126,6 +129,7 @@ services:
       NIRANTAR_E2E_CLIENT_ENABLED: "false"
     volumes:
       - ../infra/keycloak:/opt/keycloak/data/import:ro
+      - ../infra/themes/nirantar:/opt/keycloak/themes/nirantar:ro
 
   redis:
     image: redis:7-alpine

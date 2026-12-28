@@ -1,5 +1,7 @@
 # Nirantar
 
+[Windows workspace with local Keycloak sign-in](docs/deployment/windows-review.md) · For fictional business data only.
+
 **V1 sandbox** · [Demo walkthrough, private setup, tests and rollback](docs/deployment/v1.md). The public sandbox evaluates synthetic cases only. Merchant accounts, admin, real payments and messaging are disabled there. The product description below covers the broader architecture.
 
 **Revenue recovery you can prove.** Nirantar (निरंतर, "continuous") finds the revenue a business is losing —

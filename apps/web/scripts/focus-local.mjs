@@ -24,6 +24,7 @@ if (
 Object.assign(env, {
   NIRANTAR_SESSION_SECRET: randomBytes(32).toString("base64url"),
   NIRANTAR_DEMO: empty ? "0" : "1",
+  NIRANTAR_LOCAL_REVIEW: empty ? "1" : "0",
   NIRANTAR_API_URL: api,
   NIRANTAR_PLATFORM_SUBJECTS: "",
   NIRANTAR_PLATFORM_KEY: "",

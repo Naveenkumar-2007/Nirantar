@@ -53,6 +53,11 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             </span>
           )}
         </header>
+        {process.env.NIRANTAR_LOCAL_REVIEW === "1" && (
+          <div className="bg-[#f3e7cb] px-5 py-3 text-sm text-[#382810]">
+            Local workspace · Test data only · Business setup is saved. Provider connections, financial actions and outreach are disabled.
+          </div>
+        )}
         {automation?.paused && (
           <div
             role="alert"

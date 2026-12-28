@@ -40,6 +40,7 @@ const LABEL: Record<Step["status"], string> = {
 };
 
 export default async function SetupPage() {
+  const review = process.env.NIRANTAR_LOCAL_REVIEW === "1";
   const ob = await api<Onboarding>("/v1/onboarding");
   const by = Object.fromEntries(ob.steps.map((s) => [s.key, s])) as Record<string, Step>;
   const core = ob.steps.filter((s) => !s.optional);
@@ -105,7 +106,7 @@ export default async function SetupPage() {
               </div>
               {s.key === "payments" && s.status !== "done" && (
                 <div className="mt-4 max-w-md">
-                  {process.env.NIRANTAR_DEMO === "1" ? (
+                  {review ? <p>External credentials are disabled on this computer. Use the Recovery Lab for synthetic cases.</p> : process.env.NIRANTAR_DEMO === "1" ? (
                     <p>
                       Sample mode · Provider credentials disabled. Use the seeded business to inspect mock
                       payments.
@@ -122,7 +123,7 @@ export default async function SetupPage() {
                   </Button>
                 </div>
               )}
-              {process.env.NIRANTAR_DEMO !== "1" &&
+              {!review && process.env.NIRANTAR_DEMO !== "1" &&
                 s.key === "history" &&
                 (s.status === "todo" || s.status === "failed") && (
                   <div className="mt-4">

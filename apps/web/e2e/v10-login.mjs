@@ -50,7 +50,16 @@ try {
   await p.click("#kc-login");
   await p.waitForURL(host + "/**");
   await p.waitForLoadState("networkidle");
-  if (empty) {
+  if (process.argv.includes("--persisted")) {
+    await p.goto(host + "/setup");
+    for (const field of ["copperleaf.example", "510", "renewals"])
+      await expect(p.locator("main")).toContainText(field);
+    await expect(p.locator("input[type=password]")).toHaveCount(0);
+    await snap("persisted-setup");
+    await p.goto(host + "/");
+    await expect(p.getByText(/Connect your payment stack to start/)).toBeVisible();
+    await snap("persisted-home");
+  } else if (empty) {
     await expect(p.locator("h1")).toHaveText("Set up your business");
     await snap("new-business");
     await p.fill("[name=name]", "A");

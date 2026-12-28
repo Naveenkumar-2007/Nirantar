@@ -35,9 +35,17 @@
 	handle {
 		reverse_proxy web:3000
 	}
+	# Do not log authorization codes, signed links or customer query strings.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				resp_headers delete
+			}
+		}
 	}
 }
 
@@ -55,9 +63,17 @@
 	handle {
 		respond 404
 	}
+	# Do not log authorization codes, signed links or customer query strings.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				resp_headers delete
+			}
+		}
 	}
 }
 
