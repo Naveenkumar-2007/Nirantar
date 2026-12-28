@@ -17,7 +17,8 @@ const groups: Record<string, string[][]> = {
   ],
   Pricing: [],
   Resources: [
-    ["How it works", "/welcome#journey"],
+    ["Panda story · Evergreen Fitness", "/welcome#journey"],
+    ["Recovery Lab", "/welcome/demo"],
     ["Security & trust", "/welcome/security"],
     ["About Nirantar", "/welcome/about"],
     ["Recovery audit", "/welcome/contact"],

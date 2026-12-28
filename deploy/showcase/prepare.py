@@ -51,23 +51,24 @@ return <html lang="en" style={{"--font-geist-sans":"Arial"} as React.CSSProperti
 <div style={{background:"#153b2d",color:"#fcfaf5",padding:"9px 16px",textAlign:"center",font:"14px/1.4 Arial"}}>Nirantar · Synthetic sandbox · Business accounts and live actions disabled</div>
 {children}</body></html>}''')
 copytree(web/'src/app/welcome',app/'src/app/welcome')
+copy(here/'access.tsx',app/'src/app/welcome/access/page.tsx')
 put(app/'src/app/welcome/demo/page.tsx','''"use client";
 import {Suspense} from "react";
 import {useSearchParams} from "next/navigation";
 import {Sandbox} from "@/components/public/sandbox";
 function Lab(){const i=Number(useSearchParams().get("scenario"));return <Sandbox key={i} initial={Number.isInteger(i)&&i>=0&&i<8?i:0}/>}
 export default function Page(){return <Suspense fallback={<p>Loading the lab…</p>}><Lab/></Suspense>}''')
-for name in ['focus','parts','sandbox','home','navigation','examples','code','journey','story']:
+for name in ['focus','parts','sandbox','home','navigation','examples','code','journey','story','renewal']:
     f=f'src/components/public/{name}.tsx'
     copy(web/f,app/f)
 for f in (app/'src').rglob('*.tsx'):
     s=f.read_text(encoding='utf8')
-    s=s.replace('href="/login"','href="/welcome/about"').replace('Sign in\n','About\n')
+    s=s.replace('href="/login"','href="/welcome/access"')
     s=s.replace('/auth/login?signup=1','/welcome/demo').replace('Sign up','Choose case')
     s=s.replace('href={"/services/" + s.slug}', 'href={"/welcome/demo?scenario="+s.scenario}').replace('Manage in workspace','Explore simulated case')
     s=s.replace('"/reports"', '"/welcome/demo?scenario=7"').replace('Open recovery audit','Review sample evidence').replace('Open the report','View example')
     s=re.sub(r'href="/(?:setup(?:/events)?|connect/mcp)"','href="/welcome/security"',s)
     s=s.replace('Connect payment history','Review prerequisites').replace('Sign in to run a read-only report for your business.', 'Live audits require a private workspace.').replace('Sign in to verify individual connections.', 'Live connections are disabled here.')
-    if f.name=="home.tsx": s=s.replace('<a className="cta" href="/welcome/demo">','<a className="cta" href="#lab">')
+    if f.name=="home.tsx": s=s.replace('Choose case','Business access').replace('href="/welcome/demo"','href="/welcome/access"')
     s=s.replace('Request recovery audit','Audit guide').replace('Request a recovery audit','Recovery audit guide')
     put(f,s)

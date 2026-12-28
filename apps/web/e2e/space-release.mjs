@@ -21,6 +21,25 @@ for(const width of [1440,390]){
  expect(await p.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
  await expect(p.locator(".services a")).toHaveCount(8);
  await p.screenshot({path:out+"/home-"+width+".jpg",fullPage:true});
+ await p.locator(".storyJump").click();
+ const story=p.locator("#journey");
+ await story.scrollIntoViewIfNeeded();
+ await expect(story.locator("img")).toBeVisible();
+ await story.screenshot({path:out+"/story-"+width+".jpg"});
+ await story.getByRole("button",{name:"Decline"}).click();
+ await story.getByRole("button",{name:"Review"}).click();
+ await story.getByRole("checkbox").check();
+ await expect(story).toContainText("No reminder permitted");
+ await expect(story.getByText("Follow approved example")).toHaveCount(0);
+ await story.getByRole("checkbox").uncheck();
+ await story.getByText("Follow approved example").click();
+ await expect(story).toContainText("Bank match pending");
+ await p.locator(".signin").click();
+ await expect(p.getByRole("heading",{name:"Business sign-in"})).toBeVisible({timeout:20000});
+ await p.screenshot({path:out+"/access-"+width+".jpg",fullPage:true});
+ await p.getByText("Open demo workspace",{exact:false}).click();
+ await expect(p.locator(".demoCases button")).toHaveCount(8,{timeout:20000});
+ await p.goto(base+"/",{waitUntil:"networkidle"});
  await p.locator("#lab").scrollIntoViewIfNeeded();
  await p.mouse.wheel(0,-500);
  if(width===390){await p.getByLabel("Navigation",{exact:true}).click();await expect(p.getByText("Products",{exact:true}).first()).toBeVisible()}

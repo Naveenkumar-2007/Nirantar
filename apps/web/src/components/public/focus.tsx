@@ -103,6 +103,7 @@ export function Hero() {
             Request recovery audit
           </Link>
         </div>
+        <a className="storyJump" href="#journey">Follow the panda’s renewal story ↓</a>
       </div>
       <div className="desk">
         <Image

@@ -68,7 +68,14 @@ export function Sandbox({ initial,embedded=false }: { initial: number;embedded?:
       <section>
         <small>Demo data · Isolated sandbox</small>
         <Heading>Recovery lab</Heading>
-        <p>Replay a fictional case. No account, provider, message or payment is created.</p>
+        <p>Choose a fictional case to replay from its initial state. Switching cases resets the current simulation. No account, provider, message or payment is created.</p>
+        {!embedded && <div role="group" aria-label="Demo scenarios" className="demoCases">
+          {examples.map(([name,amount,,state],i)=><button key={name} aria-pressed={index===i}
+            onClick={()=>select(i)}>
+            <b>{name}</b>
+            <span>{i===2?"₹30,000 open":amount} · {recommendation(state)[0]}</span>
+          </button>)}
+        </div>}
         <details>
           <summary>Explore sample workspace setup</summary>
           <p>Choose subscription recovery and failed payment recovery for this renewal.</p>

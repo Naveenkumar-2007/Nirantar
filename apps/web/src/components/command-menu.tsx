@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { KeyRound, Monitor, Moon, Search, Settings, ShieldCheck, Sun } from "lucide-react";
@@ -18,6 +18,7 @@ function leave(path: string) {
  * changes data still goes through its page's confirmation. */
 export function CommandMenu({ platform = false }: { platform?: boolean }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const { setTheme } = useTheme();
 
@@ -29,7 +30,12 @@ export function CommandMenu({ platform = false }: { platform?: boolean }) {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const button = trigger.current;
+    if (button) button.dataset.shortcutReady = "true";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (button) delete button.dataset.shortcutReady;
+    };
   }, []);
 
   const go = (href: string) => {
@@ -39,7 +45,7 @@ export function CommandMenu({ platform = false }: { platform?: boolean }) {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}
+      <button ref={trigger} type="button" onClick={() => setOpen(true)}
         className="ml-auto hidden h-8 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-sm text-muted-foreground hover:bg-accent sm:inline-flex"
         aria-label="Search pages and actions">
         <Search className="size-3.5" aria-hidden />

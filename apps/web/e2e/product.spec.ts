@@ -60,6 +60,7 @@ test("checkout recovery shows the funnel and recovered value", async ({ page }) 
 test("command palette jumps to a page from the keyboard", async ({ page, isMobile }) => {
   test.skip(isMobile, "keyboard shortcut is a desktop affordance");
   await page.goto("/");
+  await expect(page.getByRole("button", { name: "Search pages and actions" })).toHaveAttribute("data-shortcut-ready", "true");
   await page.keyboard.press("Control+k");
   await page.getByPlaceholder("Search pages and actions…").fill("invoices");
   await page.keyboard.press("Enter");

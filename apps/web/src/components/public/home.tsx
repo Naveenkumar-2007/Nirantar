@@ -1,3 +1,4 @@
+import { Renewal } from "./renewal";
 import { Hero, Controls, Explorer } from "./focus";
 import Link from "next/link";
 import { ArrowRight, CreditCard, BookOpen, Network, Database } from "lucide-react";
@@ -8,23 +9,7 @@ export function Home() {
   return (
     <main className="revenue">
       <Hero />
-      <section id="journey" className="wrap renewalStory">
-        <a href="#services">Skip story ↓</a>
-        <small>Evergreen Fitness · Fictional example</small>
-        <h2>One missed renewal. One careful decision.</h2>
-        <p>Strength &amp; Wellness Monthly · Member EF-1024 · Invoice EF-2401 · Card ending 4242</p>
-        <ol>{[
-        ["Detect","27 Dec 2026 · ₹2,499 unpaid. Last payment on 27 Nov. Next renewal on 27 Jan."],
-        ["Diagnose","Insufficient funds. Membership stays active while the invoice remains open."],
-        ["Decide","The provider scheduled a retry. Wait without a second debit or contact."],
-        ["Validate","Later, the retry closes unpaid. Recheck consent, amount and contact limits."],
-        ["Execute","The merchant reviews a payment link. Opt-out blocks contact. Try both paths below."],
-        ["Verify","In the approved example a later provider event confirms ₹2,499 captured."],
-        ["Reconcile","Transfer initiated. Settlement pending. No bank credit matched."],
-        ["Learn","Review the event trail before attributing any revenue to an intervention."]
-        ].map(([title,body])=><li key={title}><strong>{title}</strong>{body}</li>)}</ol>
-        <Link href="#lab">Try this renewal in the Recovery Lab →</Link>
-      </section>
+      <Renewal />
       <section id="services" className="wrap">
         <h2>Eight services. One recovery platform.</h2>
         <p>Explore eight example workflows. All amounts and outcomes are fictional.</p>

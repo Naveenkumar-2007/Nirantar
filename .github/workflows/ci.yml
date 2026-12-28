@@ -117,10 +117,11 @@ jobs:
         # see docs/security/README.md.
         run: uvx bandit -q -r src -ll -ii
       - name: Python dependency audit
+        # uv export includes the entire pinned transitive graph. Audit it directly with the runtime Python.
         # PYSEC-2026-3740: nltk via evidently (drift reports only, never on a request path); no fixed release yet.
         run: |
           uv export --frozen --all-extras --no-dev --no-hashes --no-emit-project > /tmp/requirements.txt
-          uvx pip-audit -r /tmp/requirements.txt --progress-spinner off --ignore-vuln PYSEC-2026-3740
+          uvx --python "${{ env.PYTHON_VERSION }}" pip-audit --no-deps --disable-pip -r /tmp/requirements.txt --progress-spinner off --ignore-vuln PYSEC-2026-3740
       - uses: actions/setup-node@v4
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - name: npm audit (production dependencies, high+)
