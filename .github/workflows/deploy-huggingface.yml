@@ -67,7 +67,9 @@ jobs:
           import os
           from huggingface_hub import HfApi
           api = HfApi(token=os.environ["HF_TOKEN"])
-          api.create_repo(os.environ["SPACE_ID"], repo_type="space", space_sdk="docker", private=True, exist_ok=True)
+          space = api.space_info(os.environ["SPACE_ID"])
+          if space.sdk != "docker" or space.id != os.environ["SPACE_ID"]:
+              raise SystemExit("Expected existing Nirantar Docker Space")
           api.upload_folder(repo_id=os.environ["SPACE_ID"], repo_type="space", folder_path=os.environ["RUNNER_TEMP"] + "/space",
                             delete_patterns=["*"], commit_message=f"deploy nirantar@{os.environ['GITHUB_SHA'][:7]}")
           PY

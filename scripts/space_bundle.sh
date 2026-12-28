@@ -13,11 +13,11 @@ mkdir -p "$OUT/docs" "$OUT/evals" && cp -r docs/compliance "$OUT/docs/" && cp -r
 cp -r deploy/space "$OUT/deploy/space"
 cp -r infra/compose/postgres-init "$OUT/infra/compose/postgres-init"
 # the web app without build output, dependencies or local env files
-tar -C apps --exclude='web/node_modules' --exclude='web/.next' --exclude='web/.env*' -cf - web | tar -C "$OUT/apps" -xf -
+tar -C apps --exclude='web/build' --exclude='web/art' --exclude='web/e2e' --exclude='web/test-results' --exclude='web/playwright-report' --exclude='web/public/welcome/performance' --exclude='web/public/welcome/camera' --exclude='web/public/welcome/office-film.*' --exclude='web/node_modules' --exclude='web/.next' --exclude='web/.env*' -cf - web | tar -C "$OUT/apps" -xf -
 find "$OUT" -name '__pycache__' -type d -prune -exec rm -rf {} +
 rm -f "$OUT/ml/mlflow.db"
 # refuse to ship anything that looks like a secret file
-if find "$OUT" \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
+if find "$OUT" \( -name '.env' -o -name '.env.*' -o -iname '*.pdf' -o -iname '*.blend*' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
   echo "refusing: secret-looking file in bundle" >&2; exit 1
 fi
 echo "bundle ready: $OUT ($(du -sh "$OUT" | cut -f1))"
