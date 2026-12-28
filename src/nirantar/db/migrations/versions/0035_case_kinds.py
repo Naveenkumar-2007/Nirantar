@@ -23,8 +23,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(f"""
+    op.execute("""
         DELETE FROM ops.cases WHERE kind IN ('checkout','overpayment');
+    """)
+    op.execute(f"""
         ALTER TABLE ops.cases DROP CONSTRAINT cases_kind_check;
         ALTER TABLE ops.cases ADD CONSTRAINT cases_kind_check CHECK (kind IN ({BEFORE}));
     """)

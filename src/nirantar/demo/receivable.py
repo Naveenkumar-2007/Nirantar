@@ -20,7 +20,7 @@ def partial_invoice(engine: Engine, tenant: str) -> str:
     with tenant_tx(tenant, engine) as c:
         if not c.scalar(text("SELECT settings->>'demo'='true' FROM core.tenants WHERE tenant_id=:t"), {"t": tenant}):
             raise DemoModeViolation("requires demo tenant")
-        customer = c.execute(
+        customer: str = c.execute(
             text("SELECT customer_id FROM billing.customers ORDER BY customer_id LIMIT 1")
         ).scalar_one()
         invoice = create_invoice(

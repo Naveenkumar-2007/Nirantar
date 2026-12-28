@@ -24,8 +24,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(f"""
+    op.execute("""
         DELETE FROM config.settings_versions WHERE namespace = 'automation';
+    """)
+    op.execute(f"""
         ALTER TABLE config.settings_versions DROP CONSTRAINT settings_versions_namespace_check;
         ALTER TABLE config.settings_versions ADD CONSTRAINT settings_versions_namespace_check
           CHECK (namespace IN ({BEFORE}));
