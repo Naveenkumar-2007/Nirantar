@@ -1,6 +1,6 @@
 # Nirantar
 
-**V1 sandbox release candidate** · [Demo walkthrough, private setup, tests and rollback](docs/deployment/v1.md). The public sandbox evaluates synthetic cases only. Merchant accounts, admin, real payments and messaging are disabled there. The product description below covers the broader architecture.
+**V1 sandbox** · [Demo walkthrough, private setup, tests and rollback](docs/deployment/v1.md). The public sandbox evaluates synthetic cases only. Merchant accounts, admin, real payments and messaging are disabled there. The product description below covers the broader architecture.
 
 **Revenue recovery you can prove.** Nirantar (निरंतर, "continuous") finds the revenue a business is losing —
 failed subscription and UPI AutoPay payments, abandoned checkouts, overdue invoices, broken payment promises —
@@ -45,8 +45,7 @@ Details: [`docs/architecture/`](docs/architecture/README.md) · decisions: [`doc
 
 ## Try it
 
-- **Live demo (a synthetic business; nothing is ever sent):** the Hugging Face Space `Naveen-2007/nirantar`, deployed
-  by CI — see [`docs/deployment/huggingface.md`](docs/deployment/huggingface.md).
+- [Live recovery lab](https://naveen-2007-atmosiq-weather.hf.space/welcome/demo/) uses synthetic examples only. See the [Space runbook](docs/deployment/huggingface.md).
 - **Locally, all in one container:** `docker build -t nirantar-demo . && docker run -p 7860:7860 nirantar-demo`,
   then open http://localhost:7860.
 

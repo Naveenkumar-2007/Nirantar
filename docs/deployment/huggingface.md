@@ -1,49 +1,15 @@
-# Hugging Face Space (public demo)
+# Nirantar public sandbox
 
-`Naveen-2007/nirantar` is a Docker Space running the **demo**: the whole product in one container
-(`./Dockerfile`, entrypoint `deploy/space/start.sh`), listening on port 7860.
+[Open Nirantar](https://naveen-2007-atmosiq-weather.hf.space/) · [Replay a renewal](https://naveen-2007-atmosiq-weather.hf.space/welcome/demo/) · [Check runtime flags](https://naveen-2007-atmosiq-weather.hf.space/ready)
 
-## Why the Space is a demo, not production
+The existing Space is Naveen-2007/atmosiq-weather. The address preserves its original name. Deployment 2500bb075fc94c5ca508f06a33faadd4f6a5ed64 replaced the weather tree in a single commit. Its parent is the original weather version. See the [release guide](v1.md) for build, browser tests and rollback.
 
-- **No durable disk.** A Space's disk is wiped on every restart, but the ledger, audit chain and workflow history
-  must never be lost.
-- **One container.** Production separates the API, the workers, the database and the queues, so each can be
-  scaled, restarted and backed up on its own.
-- **Sleeps.** Free Spaces sleep when idle, but webhooks from Razorpay, WhatsApp and Exotel must always be received.
+The public image serves a Next.js export and a stateless FastAPI policy evaluator on port 7860. No persistent database, OIDC callback, admin, payment handler or messaging service is installed. Do not configure production keys. The private environment requires separate provisioning and exact origin registration.
 
-Production runs on a VPS with `deploy/compose.prod.yml`; see `deploy/README.md`.
+The GitHub workflow builds the allowlisted directory for review only. Never run the legacy whole-application uploader against this Space. From a clean checkout, build with deploy/showcase/prepare.py and test the resulting image. Check that the revision matches the checkout. Scan the export for secrets and inspect its file list before publishing. Use an authenticated Hugging Face Hub commit against the expected parent on main. Upload only bundle contents, retain .gitattributes, and review obsolete paths before deleting any. Wait until the runtime SHA equals the commit and the app is RUNNING. Run the Playwright verification from apps/web.
 
-## What the container does on every start
-
-1. Creates a fresh data directory and random per-start secrets (database passwords, API key pepper, signing keys,
-   data encryption key).
-2. Starts Postgres 16 with pgvector and the RLS roles, Redis, Redpanda and the Temporal
-   dev server.
-3. Runs `alembic upgrade head`.
-4. Seeds "Chai Club (demo)" through the real pipeline (`nirantar.demo.seed`).
-5. Starts the API, the always-on services, the web app and Caddy on :7860.
-
-If any process exits, the container exits and the platform restarts it from a clean slate.
-
-## Deploying
-
-The GitHub Action `deploy-huggingface` runs after CI passes on `main`:
-
-1. Bundles the Space files with `scripts/space_bundle.sh`. The bundle contains no tests, data or env files.
-2. Uploads the bundle to the Space.
-3. Waits for the build.
-4. Runs `scripts/space_smoke.py`: `/ready`, `/version` reports demo mode, the web app loads, and an unsigned
-   webhook is refused.
-5. If the smoke test fails, re-uploads the previously deployed commit.
-
-**One-time setup:**
-
-- Create a fine-grained Hugging Face token with write access to the Space only.
-- Add it as the repository secret `HF_TOKEN`, in a GitHub environment named `huggingface-demo`.
-- Add **no other secrets to the Space.** The demo refuses real WhatsApp, Exotel or Razorpay credentials.
-
-**Manual deploy from a machine with `hf auth login`:**
-
-```bash
-bash scripts/space_bundle.sh /tmp/space && hf upload Naveen-2007/nirantar /tmp/space . --repo-type space --delete "*"
+```powershell
+node e2e/space-release.mjs https://naveen-2007-atmosiq-weather.hf.space (git rev-parse HEAD)
 ```
+
+A successful simulation exercises policy decisions on fixed inputs. It does not contact a payment provider, establish settlement or attribute revenue.

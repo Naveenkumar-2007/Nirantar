@@ -201,8 +201,9 @@ async def test_competing_attempts_only_charge_once(app_engine: Engine, merchant:
         c.execute(text("""
             INSERT INTO billing.debit_attempts
                 (tenant_id,debit_id,attempt,kind,planned_for,reason,notice_sent_at,status,created_at,updated_at)
-            SELECT :t,:d,n,CASE WHEN n=1 THEN 'initial' ELSE 'retry' END,now(),'test',
-                   now()-interval '25 hours','notified',now(),now() FROM generate_series(1,2) n
+            SELECT :t,:d,n,CASE WHEN n=1 THEN 'initial' ELSE 'retry' END,
+                   now()-interval '1 minute','test',now()-interval '25 hours','notified',now(),now()
+            FROM generate_series(1,2) n
         """), {"t": t, "d": debit})
     gw = ToolGateway(app_engine, TOOLS, AGENT_SCOPES, {"engine": app_engine, "provider": m["mock"], "comms": m["sink"]})
 
@@ -212,7 +213,7 @@ async def test_competing_attempts_only_charge_once(app_engine: Engine, merchant:
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         first, second = pool.map(charge, [1, 2])
-    assert first.status == "executed" and first.output["charged"]
+    assert first.status == "executed" and first.output["charged"], first.error
     assert second.status == "failed"
     assert [x["receipt"] for x in m["mock"].mandate_charges] == [f"{debit}.a1"]
     notice = gw.call(tenant_id=t, agent_id="retry_sequencer", tool_name="mandate.notify_retry",
