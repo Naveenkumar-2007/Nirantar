@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { KeyRound, Monitor, Moon, Search, Settings, ShieldCheck, Sun } from "lucide-react";
 import {
-  CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut,
+  Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut,
 } from "@/components/ui/command";
 import { NAV } from "@/components/app-sidebar";
 
@@ -53,6 +53,7 @@ export function CommandMenu({ platform = false }: { platform?: boolean }) {
         <kbd className="ml-4 rounded border border-border bg-muted px-1.5 font-mono text-[10px]">Ctrl K</kbd>
       </button>
       <CommandDialog open={open} onOpenChange={setOpen} title="Search Nirantar" description="Jump to a page or run an action">
+        <Command>
         <CommandInput placeholder="Search pages and actions…" />
         <CommandList>
           <CommandEmpty>Nothing matches.</CommandEmpty>
@@ -82,6 +83,7 @@ export function CommandMenu({ platform = false }: { platform?: boolean }) {
             <CommandItem value="theme system" onSelect={() => { setTheme("system"); setOpen(false); }}><Monitor className="size-4" />System<CommandShortcut>theme</CommandShortcut></CommandItem>
           </CommandGroup>
         </CommandList>
+        </Command>
       </CommandDialog>
     </>
   );

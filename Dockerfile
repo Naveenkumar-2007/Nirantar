@@ -9,6 +9,15 @@
 # Production uses deploy/compose.prod.yml (separate containers, persistent volumes, TLS) — see docs/deployment.
 
 # ---------------------------------------------------------------- web (Next.js standalone)
+# Rebuild Caddy with patched transitive libraries and Go standard library.
+FROM golang:1.27.5-bookworm AS edge
+WORKDIR /build
+RUN go mod download github.com/caddyserver/caddy/v2@v2.11.9 && \
+    cp -R "$(go env GOPATH)/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/." . && \
+    chmod -R u+w . && \
+    go get github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.62.0 && \
+    mkdir -p /out && CGO_ENABLED=0 go build -trimpath -o /out/caddy ./cmd/caddy
+
 FROM node:22-bookworm-slim AS web
 WORKDIR /web
 COPY apps/web/package.json apps/web/package-lock.json ./
@@ -50,7 +59,7 @@ COPY --from=redpandadata/redpanda:v26.2.4 /opt/redpanda /opt/redpanda
 # the broker runs libexec/redpanda directly; the rpk CLI (Go) is not needed and only adds attack surface
 RUN rm -f /opt/redpanda/libexec/rpk /opt/redpanda/bin/rpk
 COPY --from=temporalio/temporal:1.11.0 /usr/local/bin/temporal /usr/local/bin/temporal
-COPY --from=caddy:2.11.9 /usr/bin/caddy /usr/local/bin/caddy
+COPY --from=edge /out/caddy /usr/local/bin/caddy
 
 # Hugging Face runs the container as uid 1000; everything it writes lives under /home/user.
 RUN useradd --create-home --uid 1000 user

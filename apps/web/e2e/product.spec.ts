@@ -51,9 +51,10 @@ for (const [path, heading] of [
 
 test("checkout recovery shows the funnel and recovered value", async ({ page }) => {
   await page.goto("/checkout-recovery");
-  await expect(page.getByText("Funnel")).toBeVisible();
-  await expect(page.getByText("Checkouts started")).toBeVisible();
-  await expect(page.getByText(/confirmed by your provider/)).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main.getByText("Funnel")).toBeVisible();
+  await expect(main.getByText("Checkouts started")).toBeVisible();
+  await expect(main.getByText(/confirmed by your provider/)).toBeVisible();
   await noSeriousA11y(page);
 });
 
