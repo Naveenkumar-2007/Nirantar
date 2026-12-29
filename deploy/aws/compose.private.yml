@@ -1,0 +1,50 @@
+# Overlay for deploy/compose.prod.yml. Only start the services listed in start.sh.
+name: nirantar-pilot
+services:
+  keycloak:
+    command: ["start", "--import-realm", "--http-enabled=true", "--http-port=18081"]
+    environment:
+      KC_HOSTNAME: http://localhost:18081
+      NIRANTAR_DASHBOARD_URL: http://localhost:13010
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx768m"
+    ports:
+      - 127.0.0.1:18081:18081
+      - 127.0.0.1:13010:13010
+  web:
+    network_mode: service:keycloak
+    environment:
+      HOSTNAME: "0.0.0.0"
+      PORT: "13010"
+      NIRANTAR_API_URL: http://127.0.0.1:8000
+      NIRANTAR_APP_URL: http://localhost:13010
+      NIRANTAR_OIDC_ISSUER: http://localhost:18081/realms/nirantar
+      NIRANTAR_LOCAL_REVIEW: "1"
+      NIRANTAR_AWS_PILOT: "1"
+      NIRANTAR_DEMO: "0"
+      NIRANTAR_PLATFORM_SUBJECTS: ""
+      NIRANTAR_PLATFORM_KEY: ""
+      NIRANTAR_MCP_URL: ""
+      NIRANTAR_WEBHOOK_BASE_URL: ""
+  api:
+    network_mode: service:keycloak
+    command: ["uvicorn", "pilot_api:app", "--host", "127.0.0.1", "--port", "8000", "--no-access-log", "--no-proxy-headers", "--ws", "none"]
+    volumes:
+      - ./aws/pilot_api.py:/app/pilot_api.py:ro
+      - ../scripts/workspace_local.py:/app/workspace_local.py:ro
+    depends_on: !override
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      keycloak: { condition: service_started }
+    environment:
+      NIRANTAR_ENV: pilot
+      NIRANTAR_DEMO: "0"
+      NIRANTAR_NO_DOTENV: "1"
+      NIRANTAR_OIDC_ISSUER: http://localhost:18081/realms/nirantar
+      NIRANTAR_OIDC_AUDIENCE: nirantar-api
+      NIRANTAR_PUBLIC_APP_URL: http://localhost:13010
+      NIRANTAR_PUBLIC_URL: http://localhost:13010
+      CORS_ORIGINS: http://localhost:13010
+  caddy:
+    profiles: ["disabled"]
+  services:
+    profiles: ["disabled"]

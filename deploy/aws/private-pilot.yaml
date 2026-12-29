@@ -1,0 +1,98 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Nirantar private pilot host only. Session Manager access, no inbound rules.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnet:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subnet in VpcId with an Internet gateway for outbound updates and SSM
+  AmazonLinux:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Resources:
+  PrivateAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Outbound only. No inbound HTTP, SSH, database or auth ports
+      VpcId: {Ref: VpcId}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PilotSessionChannels
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Resource: '*'
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssm:ListInstanceAssociations
+                  - ssm:ListAssociations
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                  - ec2messages:AcknowledgeMessage
+                  - ec2messages:DeleteMessage
+                  - ec2messages:FailMessage
+                  - ec2messages:GetEndpoint
+                  - ec2messages:GetMessages
+                  - ec2messages:SendReply
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [{Ref: HostRole}]
+  Host:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: {Ref: AmazonLinux}
+      InstanceType: m7i-flex.large
+      IamInstanceProfile: {Ref: Profile}
+      InstanceInitiatedShutdownBehavior: stop
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          GroupSet: [{Ref: PrivateAccess}]
+          SubnetId: {Ref: PublicSubnet}
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeSize: 80, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Name, Value: nirantar-v1-pilot}
+        - {Key: Environment, Value: private-test}
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -eu
+          cat >/etc/systemd/system/pilot-stop.timer <<'EOF'
+          [Unit]
+          Description=Stop pilot four hours after boot
+          [Timer]
+          OnBootSec=4h
+          Unit=pilot-stop.service
+          [Install]
+          WantedBy=timers.target
+          EOF
+          cat >/etc/systemd/system/pilot-stop.service <<'EOF'
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/systemctl poweroff
+          EOF
+          systemctl daemon-reload
+          systemctl enable --now pilot-stop.timer
+          systemctl enable --now amazon-ssm-agent
+Outputs:
+  InstanceId:
+    Value: {Ref: Host}

@@ -106,7 +106,7 @@ export default async function SetupPage() {
               </div>
               {s.key === "payments" && s.status !== "done" && (
                 <div className="mt-4 max-w-md">
-                  {review ? <p>External credentials are disabled on this computer. Use the Recovery Lab for synthetic cases.</p> : process.env.NIRANTAR_DEMO === "1" ? (
+                  {review ? <p>External credentials are disabled in this workspace. Use the Recovery Lab for synthetic cases.</p> : process.env.NIRANTAR_DEMO === "1" ? (
                     <p>
                       Sample mode · Provider credentials disabled. Use the seeded business to inspect mock
                       payments.
