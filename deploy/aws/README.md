@@ -1,5 +1,32 @@
 # Private AWS pilot
 
+## Public site
+
+The [AWS public site](https://main.d1hyn0ahcaiwje.amplifyapp.com/) serves a static Next.js export. Its simulated Recovery Lab never connects to the private database. Never upload the repository or the entire bundle to Amplify. To package a fresh release from the repository root, use a new output directory for each build.
+
+```powershell
+$build = ".local/aws-site-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$env:PYTHONUTF8 = '1'
+python deploy/showcase/prepare.py $build --aws-static
+if ($LASTEXITCODE) { throw 'Preparation failed' }
+Push-Location "$build/export"
+try {
+    npm.cmd ci --ignore-scripts
+    if ($LASTEXITCODE) { throw 'Install failed' }
+    npm.cmd run build
+    if ($LASTEXITCODE) { throw 'Export failed' }
+} finally { Pop-Location }
+python deploy/showcase/prepare.py $build --finish
+if ($LASTEXITCODE) { throw 'Assembly failed' }
+gitleaks dir "$build/bundle/site" --redact
+if ($LASTEXITCODE) { throw 'Scan failed' }
+.\deploy\aws\publish-static.ps1 -AppId d1hyn0ahcaiwje -Build $build
+```
+
+Check the Amplify job status and test nested paths, including /welcome/demo/, after each upload.
+
+## Private services
+
 The pilot uses synthetic records only. It runs Next.js, a restricted FastAPI process, Keycloak, PostgreSQL, Redis and local backups on one EC2 instance. The demo runs in the browser. The API permits authenticated onboarding and reads. Provider mutations, operational workers, external messaging and platform administration are disabled. Do not enter customer information or provider keys.
 
 ## Connect from Windows
@@ -26,7 +53,7 @@ private-pilot.yaml provisions the host only, using a subnet with outbound Intern
 
 ```sh
 docker build -t nirantar-web:pilot apps/web
-docker build -t nirantar-python:pilot -f deploy/Dockerfile.python .
+docker build -t nirantar-python:restricted -f deploy/aws/Dockerfile.pilot .
 bash deploy/aws/start.sh
 ```
 

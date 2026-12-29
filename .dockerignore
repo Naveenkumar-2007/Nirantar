@@ -19,6 +19,16 @@ docs/*
 00_SOURCE_OF_TRUTH
 .env
 .env.*
+**/.env
+**/.env.*
+**/*.dump
+**/*.sqlite
+**/*.sqlite3
+**/*.pem
+**/*.key
+.dagster
+.tmp_dagster_home*
+.github
 deploy/.env
 *.log
 ml/mlflow.db

@@ -1,0 +1,19 @@
+# Private read-only API. No OCR, document generation, model training or experiment servers.
+FROM python:3.12-slim AS deps
+COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+RUN uv export --frozen --no-dev --no-emit-project --extra ml --extra events --extra data --prune dagster --prune dagster-webserver --prune fastembed --prune rapidocr-onnxruntime --prune pillow --prune reportlab --prune lightgbm --prune evidently --prune mlflow --no-header --no-annotate > /tmp/runtime.txt \
+    && uv venv && uv pip sync --require-hashes /tmp/runtime.txt && uv pip check
+
+FROM python:3.12-slim
+WORKDIR /app
+ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app/src PYTHONUNBUFFERED=1 NIRANTAR_ENV=pilot
+COPY --from=deps /app/.venv /app/.venv
+COPY src ./src
+COPY alembic.ini ./
+COPY docs/compliance ./docs/compliance
+COPY evals/results ./evals/results
+USER 10001:10001
+RUN python -c "import importlib.util as u; assert not any(u.find_spec(n) for n in ['PIL','lightgbm']); import nirantar.api.serve, pyarrow, pyiceberg"
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/ready',timeout=3)"

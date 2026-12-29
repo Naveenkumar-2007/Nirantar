@@ -5,7 +5,10 @@ playwright-report
 test-results
 .next
 .env
-.env.example
-!.env.example
+art
+e2e
+**/__pycache__
+*.mp4.bak
+*.tsbuildinfo
 *.log
 tsconfig.tsbuildinfo

@@ -30,7 +30,10 @@ function headers(kind: KeyKind): Record<string, string> {
 async function authHeaders(kind: KeyKind): Promise<Record<string, string>> {
   const session = await getSession();
   if (kind === "platform") {
-    if (!canUsePlatform(session)) throw new ApiError(403, "Platform access required");
+    if (!session || !canUsePlatform(session)) throw new ApiError(403, "Platform access required");
+    if (process.env.NIRANTAR_AWS_PILOT === "1") {
+      return { ...headers(kind), Authorization: `Bearer ${session.accessToken}` };
+    }
     return headers(kind);
   }
   if (session === null && process.env.NIRANTAR_OIDC_ISSUER) redirect("/login");

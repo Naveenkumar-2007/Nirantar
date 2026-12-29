@@ -72,3 +72,15 @@ for f in (app/'src').rglob('*.tsx'):
     if f.name=="home.tsx": s=s.replace('Choose case','Business access').replace('href="/welcome/demo"','href="/welcome/access"')
     s=s.replace('Request recovery audit','Audit guide').replace('Request a recovery audit','Recovery audit guide')
     put(f,s)
+
+if '--aws-static' in sys.argv:
+    # Amplify serves only public content. Keep the simulation entirely in this browser.
+    config=app/'next.config.mjs'
+    put(config, config.read_text(encoding='utf8').replace('NEXT_PUBLIC_SHOWCASE:"1"', 'NEXT_PUBLIC_SHOWCASE:"0"'))
+    put(app/'src/app/page.tsx', 'export {default,metadata} from "./welcome/page";\n')
+    access=app/'src/app/welcome/access/page.tsx'
+    put(access, access.read_text(encoding='utf8').replace(
+        'Business registration and sign-in are unavailable on this public sandbox. A private deployment with verified identity and persistent storage is required. Never enter business credentials here.',
+        'Business accounts are available in the private AWS pilot. Use your private workspace link after connecting through Session Manager. This public site never asks for business credentials.'))
+    nav=app/'src/components/public/navigation.tsx'
+    put(nav, re.sub(r'>\s*Sign in\s*</Link>', '>Pilot access</Link>', nav.read_text(encoding='utf8')))

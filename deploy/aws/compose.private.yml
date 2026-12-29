@@ -21,11 +21,20 @@ services:
       NIRANTAR_LOCAL_REVIEW: "1"
       NIRANTAR_AWS_PILOT: "1"
       NIRANTAR_DEMO: "0"
-      NIRANTAR_PLATFORM_SUBJECTS: ""
-      NIRANTAR_PLATFORM_KEY: ""
+      NIRANTAR_PLATFORM_SUBJECTS: "${PILOT_OPERATOR_SUBJECT:-}"
+      NIRANTAR_PLATFORM_KEY: "${PILOT_OPERATOR_KEY:-}"
       NIRANTAR_MCP_URL: ""
       NIRANTAR_WEBHOOK_BASE_URL: ""
+  migrate:
+    image: nirantar-python:restricted
+    build: !override
+      context: ..
+      dockerfile: deploy/aws/Dockerfile.pilot
   api:
+    image: nirantar-python:restricted
+    build: !override
+      context: ..
+      dockerfile: deploy/aws/Dockerfile.pilot
     network_mode: service:keycloak
     command: ["uvicorn", "pilot_api:app", "--host", "127.0.0.1", "--port", "8000", "--no-access-log", "--no-proxy-headers", "--ws", "none"]
     volumes:
