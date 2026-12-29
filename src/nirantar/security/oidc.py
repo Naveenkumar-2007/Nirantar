@@ -74,6 +74,21 @@ class Identity:
     memberships: tuple[dict[str, Any], ...]
 
 
+def pilot_operator(claims: dict[str, Any], subject: str | None) -> bool:
+    """Use only verified access-token claims. Missing authentication methods fail closed."""
+    methods = claims.get("amr")
+    return bool(
+        subject
+        and claims.get("sub") == subject
+        and claims.get("azp") == "nirantar-dashboard"
+        and claims.get("email_verified") is True
+        and isinstance(methods, list)
+        and all(isinstance(method, str) for method in methods)
+        and "pwd" in methods
+        and ("otp" in methods or "hwk" in methods)
+    )
+
+
 def touch_user(engine: Engine, claims: dict[str, Any]) -> None:
     with engine.begin() as c:
         c.execute(text("INSERT INTO core.users (user_sub, email, name, last_seen_at) VALUES (:s, :e, :n, :t) "

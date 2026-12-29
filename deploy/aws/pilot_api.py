@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from workspace_local import permitted
 
 from nirantar.api.serve import app
-from nirantar.security.oidc import OIDCVerifier, TokenInvalid
+from nirantar.security.oidc import OIDCVerifier, TokenInvalid, pilot_operator
 
 verifier = OIDCVerifier.from_env()
 
@@ -25,7 +25,7 @@ async def restrict_pilot(request: Request, call_next):
                 claims = await run_in_threadpool(verifier.verify, auth[7:])
             except TokenInvalid:
                 claims = {}
-            if claims.get("sub") == subject and claims.get("azp") == "nirantar-dashboard":
+            if pilot_operator(claims, subject):
                 # The target route also requires the existing server-to-server platform key.
                 return await call_next(request)
         return JSONResponse({"detail": "Operator access required."}, status_code=403)

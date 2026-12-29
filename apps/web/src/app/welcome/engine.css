@@ -1,0 +1,204 @@
+.market .engine {
+  position: relative;
+  background: radial-gradient(
+    ellipse 54% 100% at 74% 30%,
+    #20392c,
+    #0c1914 88%
+  );
+  color: #fff5e4;
+  isolation: isolate;
+  --view: calc(100svh - clamp(60px, 5.2vw, 80px));
+}
+.engine .machine {
+  position: sticky;
+  top: clamp(60px, 5.2vw, 80px);
+  width: 58%;
+  margin-left: auto;
+  height: var(--view);
+  pointer-events: none;
+  z-index: -1;
+}
+.engine canvas,
+.instrument {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.engine .instrument {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  font: 5vw var(--serif);
+  background: radial-gradient(ellipse, #254938, transparent 64%);
+}
+.engine[data-ready] .instrument {
+  display: none;
+}
+.engine .track {
+  margin-top: calc(-1 * var(--view));
+  margin-left: 5.5%;
+  width: 39%;
+}
+.engine .pitch,
+.engine .signal {
+  min-height: var(--view);
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  justify-content: center;
+  padding: 42px 0;
+  scroll-margin-top: 80px;
+}
+.engine .signal {
+  min-height: 77svh;
+}
+.market .engine small {
+  font: 600 clamp(11px, 0.86vw, 15px) Arial;
+  letter-spacing: 0.16em;
+  color: #e0b785;
+}
+.market .engine h1,
+.market .engine h2 {
+  color: #fff2dc;
+  font-size: clamp(48px, min(5.35vw, 9svh), 108px);
+  line-height: 1.01;
+  margin: 24px 0 0;
+  text-wrap: balance;
+  text-align: left;
+}
+.market .engine h2 {
+  font-size: clamp(40px, 4.2vw, 86px);
+}
+.engine h1 em {
+  color: #e5af72;
+  font-weight: 430;
+}
+.market .engine p {
+  color: #d6e1d8;
+  font: clamp(17px, 1.33vw, 24px) / 1.52 Arial;
+  max-width: 44ch;
+  margin: 24px 0 30px;
+  text-align: left;
+}
+.engine .pitch > div {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.market .engine a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #ffeac9;
+  font-weight: 550;
+}
+.market .engine .pitch > div a {
+  border: 1px solid #deac70;
+  border-radius: 7px;
+  padding: 13px 20px;
+  font-size: 16px;
+}
+.market .engine .pitch > div a:first-child {
+  background: #f2c38b;
+  color: #172219;
+}
+.market .engine .pitch > a {
+  margin-top: 24px;
+  font-size: 14px;
+}
+.market .engine .pitch > a:last-child {
+  margin-top: 10px;
+}
+.market .engine a:hover {
+  text-decoration: underline;
+}
+.market .engine strong {
+  border-left: 2px solid #ebb570;
+  padding: 5px 14px;
+  color: #ffe0aa;
+  margin-bottom: 18px;
+}
+.market .engine .signal:last-child strong {
+  color: #a2ebbf;
+  border-color: #a2ebbf;
+}
+@media (max-width: 850px) {
+  .engine .machine {
+    height: 40svh;
+    width: 100%;
+    top: 60px;
+    background: radial-gradient(ellipse, #244235, #0c1914 76%);
+    z-index: 1;
+  }
+  .engine .track {
+    margin: 0 auto;
+    width: 88%;
+  }
+  .engine .pitch,
+  .engine .signal {
+    min-height: 53svh;
+    padding: 26px 0;
+    scroll-margin-top: calc(40svh + 60px);
+  }
+  .market .engine h1,
+  .market .engine h2 {
+    font-size: clamp(34px, 9vw, 52px);
+    margin-top: 14px;
+  }
+  .market .engine p {
+    font-size: 16px;
+    margin: 15px 0 18px;
+  }
+  .market .engine .pitch > div a {
+    padding: 11px;
+    font-size: 14px;
+  }
+  .engine .instrument {
+    font-size: 36px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .engine .machine {
+    position: absolute;
+    top: 0;
+  }
+  .engine .track {
+    margin-top: 0;
+  }
+  .engine .signal {
+    min-height: 0;
+  }
+  .engine .track {
+    width: 88%;
+  }
+  .engine .pitch {
+    max-width: 52%;
+    min-height: 70svh;
+  }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 850px) {
+  .engine .machine {
+    display: none;
+  }
+  .engine .pitch {
+    max-width: none;
+    min-height: 0;
+  }
+}
+.market .revenue section.engine {
+  padding: 0;
+  border: none;
+}
+.market .engine canvas {
+  mask-image: radial-gradient(ellipse at 50% 50%, black 45%, transparent 73%);
+}
+.market .engine .pitch h1 {
+  font-size: clamp(48px, min(5.15vw, 8.7svh), 108px);
+  text-wrap: pretty;
+}
+@media (max-width: 850px) {
+  .market .engine .pitch h1 {
+    font-size: clamp(35px, 9vw, 52px);
+  }
+}

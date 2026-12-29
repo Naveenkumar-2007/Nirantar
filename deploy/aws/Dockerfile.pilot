@@ -13,7 +13,6 @@ COPY --from=deps /app/.venv /app/.venv
 COPY src ./src
 COPY alembic.ini ./
 COPY docs/compliance ./docs/compliance
-COPY evals/results ./evals/results
 USER 10001:10001
 RUN python -c "import importlib.util as u; assert not any(u.find_spec(n) for n in ['PIL','lightgbm']); import nirantar.api.serve, pyarrow, pyiceberg"
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/ready',timeout=3)"

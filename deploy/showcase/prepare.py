@@ -42,7 +42,7 @@ for f in ['package.json','package-lock.json','tsconfig.json','postcss.config.mjs
 for f in ['desk']+['sector'+str(i) for i in range(6)]:
     copy(web/f'public/welcome/v8/{f}.webp',app/f'public/welcome/v8/{f}.webp')
 copytree(web/'public/welcome/v9',app/'public/welcome/v9')
-for f in ['stage','services','office','poses']:
+for f in ['stage','services']:
     copy(web/f'public/welcome/{f}.webp',app/f'public/welcome/{f}.webp')
 put(app/'next.config.mjs','export default {env:{NEXT_PUBLIC_SHOWCASE:"1"},output:"export",trailingSlash:true,images:{unoptimized:true},devIndicators:false,experimental:{cpus:2}}')
 put(app/'src/app/layout.tsx','''import "./globals.css";
@@ -58,9 +58,10 @@ import {useSearchParams} from "next/navigation";
 import {Sandbox} from "@/components/public/sandbox";
 function Lab(){const i=Number(useSearchParams().get("scenario"));return <Sandbox key={i} initial={Number.isInteger(i)&&i>=0&&i<8?i:0}/>}
 export default function Page(){return <Suspense fallback={<p>Loading the lab…</p>}><Lab/></Suspense>}''')
-for name in ['focus','parts','sandbox','home','navigation','examples','code','journey','story','renewal']:
+for name in ['focus','parts','sandbox','home','navigation','examples','code','journey','story','engine']:
     f=f'src/components/public/{name}.tsx'
     copy(web/f,app/f)
+copy(web/'src/components/public/machine.ts',app/'src/components/public/machine.ts')
 for f in (app/'src').rglob('*.tsx'):
     s=f.read_text(encoding='utf8')
     s=s.replace('href="/login"','href="/welcome/access"')

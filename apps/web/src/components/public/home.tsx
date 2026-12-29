@@ -1,5 +1,5 @@
-import { Renewal } from "./renewal";
-import { Hero, Controls, Explorer } from "./focus";
+import { Engine } from "./engine";
+import { Controls, Explorer } from "./focus";
 import Link from "next/link";
 import { ArrowRight, CreditCard, BookOpen, Network, Database } from "lucide-react";
 import { Actions, Catalog } from "./parts";
@@ -8,8 +8,7 @@ import { Voice, Evidence } from "./journey";
 export function Home() {
   return (
     <main className="revenue">
-      <Hero />
-      <Renewal />
+      <Engine />
       <section id="services" className="wrap">
         <h2>Eight services. One recovery platform.</h2>
         <p>Explore eight example workflows. All amounts and outcomes are fictional.</p>

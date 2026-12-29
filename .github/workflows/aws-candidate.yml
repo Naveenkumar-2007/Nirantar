@@ -1,0 +1,61 @@
+name: AWS public artifact
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEMO_ORIGIN: http://127.0.0.1:14113
+      DEMO_OUTPUT: build/check
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Assemble a public-only export
+        run: |
+          python deploy/showcase/prepare.py .local/public --aws-static
+          cd .local/public/export
+          npm ci --ignore-scripts
+          npm audit --omit=dev --audit-level=high
+          npm run build
+      - name: Seal candidate and extract for testing
+        run: |
+          python deploy/showcase/prepare.py .local/public --finish
+          python deploy/aws/package_site.py .local/public
+          cd .local/public
+          sha256sum -c site.sha256
+      - name: Exercise the exact extracted ZIP
+        run: |
+          python -m http.server 14113 --bind 127.0.0.1 --directory .local/public/candidate >/tmp/server.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          cp apps/web/e2e/{engine,aws-demo}.mjs .local/public/export/
+          cd .local/public/export
+          npx playwright install --with-deps chromium
+          node engine.mjs
+          node aws-demo.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-${{ github.sha }}
+          path: |
+            .local/public/site.zip
+            .local/public/site.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-browser-proof
+          path: .local/public/export/build/check/
+          include-hidden-files: true
+          retention-days: 5
